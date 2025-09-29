@@ -1,0 +1,27 @@
+﻿app:
+  model_path: ./models/best.pt        # or ./models/best.engine
+  device: cuda
+  enable_hud: true
+
+detect:
+  classes: ["fire", "smoke"]
+  conf: { fire: 0.15, smoke: 0.15 }
+  min_area: { fire: 300, smoke: 1000 }
+  cooldown_seconds: { fire: 5, smoke: 10 }
+  temporal_window: 8
+  temporal_min_hits: { fire: 2, smoke: 3 }
+  frame_skip: 1
+  size_pct_small: 0.002   # 0.3 percent of the frame
+  size_pct_medium: 0.010  # 1.5 percent of the frame
+
+webhook:
+  url: http://localhost:8000/alert
+  hmac_secret: change-me
+
+streams:
+  - camera_id: rtsp
+    source: rtsp://admin:admin@192.168.5.190:554/main
+  # - camera_id: webcam
+  #   source: webcam:0
+  # - camera_id: sample_file
+  #   source: C:/videos/test.mp4

@@ -1,0 +1,203 @@
+﻿from __future__ import annotations
+
+import time
+from typing import Dict, Iterable, Optional, Union
+
+import cv2
+from loguru import logger
+from ultralytics import YOLO
+
+from .alert import send_webhook
+from .filters import min_area_ok
+from .fire_size_calculator import pixel_metrics
+from .smoothing import TemporalSmoother
+
+Number = Union[int, float]
+
+
+def _norm(value: str) -> str:
+    return str(value).strip().lower()
+
+
+def _to_map(
+    value: Union[Number, Dict[str, Number], None],
+    classes: Iterable[str],
+    default: Optional[Number] = None,
+) -> Dict[str, Number]:
+    """Broadcast scalar thresholds or normalise dicts keyed by class name."""
+
+    classes_norm = [_norm(name) for name in classes]
+    if isinstance(value, dict):
+        src = {_norm(key): val for key, val in value.items()}
+        result: Dict[str, Number] = {}
+        for cls in classes_norm:
+            if cls in src:
+                result[cls] = src[cls]
+            elif default is not None:
+                result[cls] = default
+            else:
+                result[cls] = 0
+        return result
+    return {cls: (value if value is not None else default) for cls in classes_norm}
+
+
+class SmokeDetector:
+    """Inference pipeline that filters detections and optionally pushes alerts."""
+
+    def __init__(
+        self,
+        model_path: str,
+        device: str,
+        conf: Union[Number, Dict[str, Number]] = 0.28,
+        cooldown_seconds: Union[int, Dict[str, int]] = 30,
+        min_area: Union[int, Dict[str, int]] = 1500,
+        temporal_window: int = 8,
+        temporal_min_hits: Union[int, Dict[str, int]] = 2,
+        webhook_url: str = "",
+        webhook_secret: str = "",
+        camera_id: str = "",
+        send_crop: bool = False,
+        classes: Iterable[str] = ("fire", "smoke"),
+        imgsz: int = 640,
+        iou: float = 0.60,
+        tta: bool = False,
+    ):
+        self.device = device.lower()
+        self.use_cuda = self.device == "cuda"
+        self.pred_device = 0 if self.use_cuda else "cpu"
+        self.half = self.use_cuda
+        self.imgsz = int(imgsz)
+        self.iou = float(iou)
+        self.tta = bool(tta)
+
+        self.model = YOLO(model_path)
+        self.model.to("cuda" if self.use_cuda else "cpu")
+
+        # Normalise class strings once so comparisons stay consistent
+        self.classes = tuple(_norm(name) for name in classes)
+
+        # Per-class thresholds derived from the provided inputs
+        self.conf_map = _to_map(conf, self.classes, 0.28)
+        self.min_area_map = _to_map(min_area, self.classes, 1500)
+        self.cooldown_map = _to_map(cooldown_seconds, self.classes, 30)
+        self.min_hits_map = _to_map(temporal_min_hits, self.classes, 2)
+
+        # Temporal state and cooldown timers
+        self.temporal = {
+            cls: TemporalSmoother(temporal_window, int(self.min_hits_map[cls]))
+            for cls in self.classes
+        }
+        self.last_alert = {cls: 0.0 for cls in self.classes}
+
+        self.webhook_url = webhook_url
+        self.webhook_secret = webhook_secret
+        self.camera_id = camera_id
+        self.send_crop = send_crop
+
+        # Internally we keep a low confidence threshold and apply the strict checks outside
+        self._min_conf_for_model = 0.15
+
+        logger.info(
+            "Loaded model {} (device={}, half={}, imgsz={}, iou={:.2f})",
+            model_path,
+            self.pred_device,
+            self.half,
+            self.imgsz,
+            self.iou,
+        )
+
+    def _prepare_payload(self, frame, label: str, conf: float, xyxy):
+        x1, y1, x2, y2 = map(float, xyxy)
+        height, width = frame.shape[:2]
+        metrics = pixel_metrics((width, height), (x1, y1, x2, y2))
+        payload = {
+            "camera_id": self.camera_id,
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "label": label,
+            "confidence": round(float(conf), 3),
+            "bbox": [x1, y1, x2, y2],
+            "size": {
+                "box_area_pct": metrics["box_area_pct"],
+                "box_area_px": metrics["box_area_px"],
+            },
+        }
+        if self.send_crop:
+            x1i, y1i, x2i, y2i = map(lambda value: max(0, int(value)), (x1, y1, x2, y2))
+            crop = frame[y1i:y2i, x1i:x2i]
+            if crop.size > 0:
+                success, buf = cv2.imencode(
+                    ".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 80]
+                )
+                if success:
+                    # Using hex keeps the payload ASCII-only; replace with base64 if needed.
+                    payload["crop_base64"] = buf.tobytes().hex()
+        return payload
+
+    def _normalize_model_name(self, cls_idx: int) -> str:
+        """Ultralytics models may expose class names as a list or dict."""
+
+        names = self.model.names
+        if isinstance(names, dict):
+            raw = names.get(cls_idx, str(cls_idx))
+        else:
+            try:
+                raw = names[cls_idx]
+            except Exception:
+                raw = str(cls_idx)
+        return _norm(raw)
+
+    def process_frame(self, frame) -> Optional[dict]:
+        """Run a single frame through the model and return an alert payload if triggered."""
+
+        result = self.model.predict(
+            source=frame,
+            imgsz=self.imgsz,
+            conf=self._min_conf_for_model,
+            iou=self.iou,
+            device=self.pred_device,
+            half=self.half,
+            verbose=False,
+            augment=self.tta,
+        )[0]
+
+        seen_true = {cls: False for cls in self.classes}
+
+        if not result.boxes or len(result.boxes) == 0:
+            for cls in self.classes:
+                self.temporal[cls].update(cls, False)
+            return None
+
+        for det in result.boxes:
+            conf = float(det.conf.item())
+            cls_idx = int(det.cls.item())
+            label = self._normalize_model_name(cls_idx)
+
+            if label not in self.classes:
+                continue
+
+            xyxy = det.xyxy[0].detach().cpu().numpy().tolist()
+
+            if conf < float(self.conf_map[label]):
+                continue
+            if not min_area_ok(xyxy, int(self.min_area_map[label])):
+                continue
+
+            if self.temporal[label].update(label, True):
+                seen_true[label] = True
+                now = time.time()
+                if now - self.last_alert[label] >= float(self.cooldown_map[label]):
+                    payload = self._prepare_payload(frame, label, conf, xyxy)
+                    self.last_alert[label] = now
+                    logger.debug("Alert prepared for {} (conf={:.3f})", label, conf)
+                    return payload
+            else:
+                seen_true[label] = True
+
+        for cls in self.classes:
+            if not seen_true[cls]:
+                self.temporal[cls].update(cls, False)
+
+        return None
+
+    async def maybe_alert(self, payload: dict):
+        await send_webhook(self.webhook_url, payload, self.webhook_secret)

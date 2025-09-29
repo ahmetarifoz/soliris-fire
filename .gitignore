@@ -1,0 +1,39 @@
+﻿# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Binary artifacts
+*.so
+*.pyd
+*.dylib
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Editor and tooling folders
+.vscode/
+.idea/
+*.code-workspace
+
+# Logs and caches
+*.log
+*.tmp
+*.cache/
+
+# Model weights
+models/*.pt
+models/*.engine
+models/*.onnx
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+
+# Local config overrides
+config.local.yaml
