@@ -1,18 +1,29 @@
 ﻿app:
-  model_path: ./models/best.pt        # or ./models/best.engine
+  model_path: ./models/best.pt
   device: cuda
   enable_hud: true
 
+ingest:
+  backend: ffmpeg            # ffmpeg | opencv
+  ffmpeg:
+    hw: cuda 
+    bin_path: "C:/ffmpeg/bin/ffmpeg.exe"               # cuda | null (CPU)
+    loglevel: warning        # ffmpeg log seviyesi
+    width: 1920              # çıkış frame boyutu
+    height: 1080
+    queue_size: 3            # bounded queue, dolarsa en eskisini at
+    reconnect_seconds: 2.0   # kopunca yeniden bağlanma aralığı
+
 detect:
   classes: ["fire", "smoke"]
-  conf: { fire: 0.15, smoke: 0.15 }
+  conf: { fire: 0.10, smoke: 0.15 }
   min_area: { fire: 300, smoke: 1000 }
   cooldown_seconds: { fire: 5, smoke: 10 }
   temporal_window: 8
   temporal_min_hits: { fire: 2, smoke: 3 }
   frame_skip: 1
-  size_pct_small: 0.002   # 0.3 percent of the frame
-  size_pct_medium: 0.010  # 1.5 percent of the frame
+  size_pct_small: 0.002
+  size_pct_medium: 0.010
 
 webhook:
   url: http://localhost:8000/alert
@@ -21,7 +32,14 @@ webhook:
 streams:
   - camera_id: rtsp
     source: rtsp://admin:admin@192.168.5.190:554/main
+    backend: inherit         # inherit | ffmpeg | opencv
+    width: 1920              # opsiyonel override
+    height: 1080
+    ffmpeg_hw: inherit       # inherit | cuda | null
+    reconnect_seconds: inherit
+    queue_size: inherit
   # - camera_id: webcam
   #   source: webcam:0
+  #   backend: opencv
   # - camera_id: sample_file
   #   source: C:/videos/test.mp4

@@ -148,17 +148,17 @@ class SmokeDetector:
 
     def process_frame(self, frame) -> Optional[dict]:
         """Run a single frame through the model and return an alert payload if triggered."""
-
-        result = self.model.predict(
-            source=frame,
-            imgsz=self.imgsz,
-            conf=self._min_conf_for_model,
-            iou=self.iou,
-            device=self.pred_device,
-            half=self.half,
-            verbose=False,
-            augment=self.tta,
-        )[0]
+        for _ in range(2):
+            result = self.model.predict(
+                source=frame,
+                imgsz=self.imgsz,
+                conf=self._min_conf_for_model,
+                iou=self.iou,
+                device=self.pred_device,
+                half=self.half,
+                verbose=False,
+                augment=self.tta,
+            )[0]
 
         seen_true = {cls: False for cls in self.classes}
 

@@ -1,7 +1,7 @@
 ﻿from __future__ import annotations
 
 import pathlib
-from typing import Dict, List, Literal, Union, Callable
+from typing import Dict, List, Literal, Optional, Union, Callable
 
 import yaml
 from pydantic import (
@@ -16,39 +16,36 @@ Num = Union[int, float]
 NumMap = Union[Num, Dict[str, Num]]
 
 
-class AppCfg(BaseModel):
-    """Application-level settings."""
+# ---------------- App / Detect / Webhook ----------------
 
+
+class AppCfg(BaseModel):
     model_path: str
     device: Literal["cuda", "cpu"] = "cuda"
     enable_hud: bool = False
 
 
 class DetectCfg(BaseModel):
-    """Detection thresholds and temporal filtering knobs."""
-
     classes: List[str] = ["smoke", "fire"]
 
-    # Per-class overrides; scalar values are broadcast to every class
     conf: NumMap = 0.45
     min_area: NumMap = 30000
     cooldown_seconds: NumMap = 30
     temporal_min_hits: NumMap = 2
 
-    # Shared options
     temporal_window: int = 8
     frame_skip: int = 2
 
-    # Derived at runtime
     conf_map: Dict[str, float] = {}
     min_area_map: Dict[str, int] = {}
     cooldown_map: Dict[str, int] = {}
     min_hits_map: Dict[str, int] = {}
 
     @staticmethod
-    def _to_map(value: NumMap, classes: List[str], caster: Callable[[Num], Num]) -> Dict[str, Num]:
+    def _to_map(
+        value: NumMap, classes: List[str], caster: Callable[[Num], Num]
+    ) -> Dict[str, Num]:
         if isinstance(value, dict):
-            # Fill missing keys with the first provided value
             first_val = caster(next(iter(value.values()))) if value else caster(0)
             return {name: caster(value.get(name, first_val)) for name in classes}
         return {name: caster(value) for name in classes}
@@ -81,13 +78,59 @@ class WebhookCfg(BaseModel):
     hmac_secret: str = ""
 
 
+# ---------------- Ingest (FFmpeg/OpenCV) ----------------
+
+
+class FFmpegCfg(BaseModel):
+    hw: Optional[Literal["cuda"]] = "cuda"  # None => CPU
+    loglevel: Literal[
+        "quiet",
+        "panic",
+        "fatal",
+        "error",
+        "warning",
+        "info",
+        "verbose",
+        "debug",
+        "trace",
+    ] = "warning"
+    width: int = 1920
+    height: int = 1080
+    queue_size: int = 3
+    reconnect_seconds: float = 2.0
+
+
+class IngestCfg(BaseModel):
+    backend: Literal["ffmpeg", "opencv"] = "ffmpeg"
+    ffmpeg: FFmpegCfg = FFmpegCfg()
+
+
+# ---------------- Streams + overrides ----------------
+
+
 class StreamCfg(BaseModel):
     camera_id: str
-    source: str  # rtsp://, webcam:N, integer index, or file path
+    source: str
+    backend: Optional[Literal["ffmpeg", "opencv"]] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    ffmpeg_hw: Optional[Literal["cuda"]] = None
+    queue_size: Optional[int] = None
+    reconnect_seconds: Optional[float] = None
+
+    @field_validator(
+        "backend", "ffmpeg_hw", "queue_size", "reconnect_seconds", mode="before"
+    )
+    @classmethod
+    def _inherit_to_none(cls, v):
+        if isinstance(v, str) and v.strip().lower() == "inherit":
+            return None
+        return v
 
 
 class Cfg(BaseModel):
     app: AppCfg
+    ingest: IngestCfg = IngestCfg()
     detect: DetectCfg
     webhook: WebhookCfg
     streams: List[StreamCfg]
@@ -104,4 +147,46 @@ def load_config(path: str = "config.yaml") -> Cfg:
         raise SystemExit(f"Config validation error:\n{exc}") from exc
 
 
+def resolve_stream_ingest(
+    cfg: Cfg, s: StreamCfg
+) -> Dict[str, Union[str, int, float, None]]:
+    """
+    Tek bir stream için efektif ingest ayarlarını üretir.
+    Çıktı: {
+      'backend': 'ffmpeg'|'opencv',
+      'width': int,
+      'height': int,
+      'ffmpeg_hw': 'cuda'|None,
+      'queue_size': int,
+      'reconnect_seconds': float,
+      'loglevel': str
+    }
+    """
+    backend = s.backend or cfg.ingest.backend
+    if backend == "ffmpeg":
+        base = cfg.ingest.ffmpeg
+        return {
+            "backend": "ffmpeg",
+            "width": s.width or base.width,
+            "height": s.height or base.height,
+            "ffmpeg_hw": (base.hw if s.ffmpeg_hw is None else s.ffmpeg_hw),
+            "queue_size": s.queue_size or base.queue_size,
+            "reconnect_seconds": s.reconnect_seconds or base.reconnect_seconds,
+            "loglevel": base.loglevel,
+        }
+    else:
+        # OpenCV tarafı için sadece boyut override'ları anlamlı olabilir
+        base = cfg.ingest.ffmpeg  # width/height için reuse
+        return {
+            "backend": "opencv",
+            "width": s.width or base.width,
+            "height": s.height or base.height,
+            "ffmpeg_hw": None,
+            "queue_size": s.queue_size or base.queue_size,
+            "reconnect_seconds": s.reconnect_seconds or base.reconnect_seconds,
+            "loglevel": cfg.ingest.ffmpeg.loglevel,
+        }
+
+
+# ---- load ----
 cfg = load_config()
