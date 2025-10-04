@@ -1,5 +1,6 @@
-﻿app:
+app:
   model_path: ./models/best.pt
+  night_model_path: ./models/best-night.pt
   device: cuda
   enable_hud: true
 

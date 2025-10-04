@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import pathlib
 from typing import Dict, List, Literal, Optional, Union, Callable
@@ -21,6 +21,7 @@ NumMap = Union[Num, Dict[str, Num]]
 
 class AppCfg(BaseModel):
     model_path: str
+    night_model_path: str = ""
     device: Literal["cuda", "cpu"] = "cuda"
     enable_hud: bool = False
 

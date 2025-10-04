@@ -42,6 +42,7 @@ def main():
         camera_id=stream.camera_id,
         send_crop=False,
         classes=cfg.detect.classes,
+        night_model_path=cfg.app.night_model_path,
     )
 
     frame_idx = 0

@@ -1,9 +1,10 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import time
 from typing import Dict, Iterable, Optional, Union
 
 import cv2
+import numpy as np
 from loguru import logger
 from ultralytics import YOLO
 
@@ -11,6 +12,7 @@ from .alert import send_webhook
 from .filters import min_area_ok
 from .fire_size_calculator import pixel_metrics
 from .smoothing import TemporalSmoother
+from .night_mode_detector import NightModeDetector
 
 Number = Union[int, float]
 
@@ -61,6 +63,7 @@ class SmokeDetector:
         imgsz: int = 640,
         iou: float = 0.60,
         tta: bool = False,
+        night_model_path: str = "",
     ):
         self.device = device.lower()
         self.use_cuda = self.device == "cuda"
@@ -72,6 +75,16 @@ class SmokeDetector:
 
         self.model = YOLO(model_path)
         self.model.to("cuda" if self.use_cuda else "cpu")
+        self.nightdet = NightModeDetector(
+            sat_thresh=0.18, bright_thresh=0.35, corr_thresh=0.985, persist=3
+        )
+        # Load night mode model if provided
+        self.night_model = None
+        self.night_model_path = night_model_path
+        if night_model_path:
+            self.night_model = YOLO(night_model_path)
+            self.night_model.to("cuda" if self.use_cuda else "cpu")
+            logger.info("Loaded night mode model: {}", night_model_path)
 
         # Normalise class strings once so comparisons stay consistent
         self.classes = tuple(_norm(name) for name in classes)
@@ -133,10 +146,11 @@ class SmokeDetector:
                     payload["crop_base64"] = buf.tobytes().hex()
         return payload
 
-    def _normalize_model_name(self, cls_idx: int) -> str:
+    def _normalize_model_name(self, cls_idx: int, model=None) -> str:
         """Ultralytics models may expose class names as a list or dict."""
-
-        names = self.model.names
+        if model is None:
+            model = self.model
+        names = model.names
         if isinstance(names, dict):
             raw = names.get(cls_idx, str(cls_idx))
         else:
@@ -147,9 +161,18 @@ class SmokeDetector:
         return _norm(raw)
 
     def process_frame(self, frame) -> Optional[dict]:
-        """Run a single frame through the model and return an alert payload if triggered."""
-        for _ in range(2):
-            result = self.model.predict(
+        """Run two models in priority order and return first valid alert payload."""
+        # 1) Gece modu sinyali ve model sırası
+        is_night = (self.night_model is not None) and self.nightdet.update(frame)
+        pri, sec = (self.night_model, self.model) if is_night else (self.model, self.night_model)
+
+        if is_night:
+            logger.debug("Night mode detected, prioritizing night model")
+
+        def run_model(m) -> Optional[dict]:
+            if m is None:
+                return None
+            res = m.predict(
                 source=frame,
                 imgsz=self.imgsz,
                 conf=self._min_conf_for_model,
@@ -160,44 +183,47 @@ class SmokeDetector:
                 augment=self.tta,
             )[0]
 
-        seen_true = {cls: False for cls in self.classes}
+            seen_true = {cls: False for cls in self.classes}
 
-        if not result.boxes or len(result.boxes) == 0:
+            if not res.boxes or len(res.boxes) == 0:
+                for cls in self.classes:
+                    self.temporal[cls].update(cls, False)
+                return None
+
+            for det in res.boxes:
+                conf = float(det.conf.item())
+                cls_idx = int(det.cls.item())
+                label = self._normalize_model_name(cls_idx, m)
+                if label not in self.classes:
+                    continue
+
+                xyxy = det.xyxy[0].detach().cpu().numpy().tolist()
+                if conf < float(self.conf_map[label]):
+                    continue
+                if not min_area_ok(xyxy, int(self.min_area_map[label])):
+                    continue
+
+                if self.temporal[label].update(label, True):
+                    seen_true[label] = True
+                    now = time.time()
+                    if now - self.last_alert[label] >= float(self.cooldown_map[label]):
+                        payload = self._prepare_payload(frame, label, conf, xyxy)
+                        self.last_alert[label] = now
+                        logger.debug("Alert prepared for {} (conf={:.3f}) via {}", label, conf, "night" if m is self.night_model else "day")
+                        return payload
+                else:
+                    seen_true[label] = True
+
             for cls in self.classes:
-                self.temporal[cls].update(cls, False)
+                if not seen_true[cls]:
+                    self.temporal[cls].update(cls, False)
             return None
 
-        for det in result.boxes:
-            conf = float(det.conf.item())
-            cls_idx = int(det.cls.item())
-            label = self._normalize_model_name(cls_idx)
-
-            if label not in self.classes:
-                continue
-
-            xyxy = det.xyxy[0].detach().cpu().numpy().tolist()
-
-            if conf < float(self.conf_map[label]):
-                continue
-            if not min_area_ok(xyxy, int(self.min_area_map[label])):
-                continue
-
-            if self.temporal[label].update(label, True):
-                seen_true[label] = True
-                now = time.time()
-                if now - self.last_alert[label] >= float(self.cooldown_map[label]):
-                    payload = self._prepare_payload(frame, label, conf, xyxy)
-                    self.last_alert[label] = now
-                    logger.debug("Alert prepared for {} (conf={:.3f})", label, conf)
-                    return payload
-            else:
-                seen_true[label] = True
-
-        for cls in self.classes:
-            if not seen_true[cls]:
-                self.temporal[cls].update(cls, False)
-
-        return None
-
+        # 2) Önce birincil, sonra ikincil
+        payload = run_model(pri)
+        if payload is not None:
+            return payload
+        return run_model(sec)
+        
     async def maybe_alert(self, payload: dict):
         await send_webhook(self.webhook_url, payload, self.webhook_secret)
