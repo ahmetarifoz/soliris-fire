@@ -28,3 +28,23 @@ async def send_webhook(url: str, payload: dict, secret: str = "", max_retries: i
                 await asyncio.sleep(backoff)
                 backoff *= 2
     logger.error("Webhook failed after retries.")
+
+
+async def send_op500_trigger(base_url: str, port: int, event_type: str):
+    """Send OP500 trigger using required URL shape.
+
+    POST {base_url}/trigger/port/{port}?type={event_type}
+    Body can be empty JSON ({}). Success is HTTP 200.
+    """
+    url = f"{base_url.rstrip('/')}/trigger/port/{port}?type={event_type}"
+
+    print(url)
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        try:
+            r = await client.post(url, json={})
+            if r.status_code == 200:
+                logger.info("Trigger sent to OP500 on port {} type={}", port, event_type)
+            else:
+                logger.warning("Trigger failed ({}): {}", r.status_code, r.text)
+        except Exception as e:
+            logger.error("Trigger send error: {}", e)

@@ -1,5 +1,6 @@
 import asyncio
 import cv2
+import time
 
 from .config import cfg, resolve_stream_ingest
 from .stream import StreamReader
@@ -24,8 +25,11 @@ def main():
         height=ingest["height"],
         ffmpeg_loglevel=ingest["loglevel"],
         reconnect_delay=ingest["reconnect_seconds"],
+        loop_file=True,  # Video dosyası bitince başa dön
         # OpenCV yolunda da kullanılacak genel ayarlar:
         prefer_hw_accel=(cfg.app.device == "cuda"),
+        # RTP output configuration (only if loopback enabled)
+        rtp_output_port=stream.rtp_port if stream.rtp_loopback_enabled else None,
     )
 
     # Detectör: per-class map'leri kullan
@@ -40,16 +44,38 @@ def main():
         webhook_url=cfg.webhook.url.unicode_string(),
         webhook_secret=cfg.webhook.hmac_secret,
         camera_id=stream.camera_id,
-        send_crop=False,
         classes=cfg.detect.classes,
+        imgsz=cfg.app.imgsz,
         night_model_path=cfg.app.night_model_path,
     )
 
+    # OP500 wiring from config
+    if cfg.op500 and cfg.op500.enabled and cfg.op500.base_url is not None:
+        det.op500_enabled = True
+        det.op500_base_url = cfg.op500.base_url.unicode_string()
+        det.op500_rtp_port = stream.rtp_port
+
+    # Start RTP sender if loopback is enabled
+    if stream.rtp_loopback_enabled and stream.rtp_port:
+        sr._start_rtp_sender()
+    
     frame_idx = 0
+    target_fps = 25.0  # Target FPS for video playback
+    frame_interval = 1.0 / target_fps
+    
+    # Check if source is a file (for timing control)
+    is_file_source = not (stream.source.startswith("rtsp://") or 
+                          stream.source.startswith("sdp://") or 
+                          stream.source.lower().endswith(".sdp") or
+                          "webcam:" in stream.source or
+                          stream.source.isdigit())
+    
     try:
         for frame in sr.frames():
             if frame is None:
                 continue
+            
+            frame_start = time.time()
 
             # frame skip
             frame_idx += 1
@@ -63,11 +89,29 @@ def main():
                 # tek seferlik kısa async çağrı
                 asyncio.run(det.maybe_alert(payload))
 
+            # Send frame back to RTP (only if loopback enabled)
+            if stream.rtp_loopback_enabled and stream.rtp_port:
+                sr._send_frame_to_rtp(frame)
+
             if cfg.app.enable_hud:
                 vis = hud_mod.draw_boxes(frame, dets)
                 cv2.imshow(stream.camera_id, vis)
-                if cv2.waitKey(1) & 0xFF == 27:
+                
+                # Calculate wait time for proper frame pacing
+                if is_file_source and ingest["backend"] == "ffmpeg":
+                    elapsed = time.time() - frame_start
+                    wait_ms = max(1, int((frame_interval - elapsed) * 1000))
+                else:
+                    wait_ms = 1
+                
+                if cv2.waitKey(wait_ms) & 0xFF == 27:
                     break
+            else:
+                # No HUD - manual timing control for file sources
+                if is_file_source and ingest["backend"] == "ffmpeg":
+                    elapsed = time.time() - frame_start
+                    if elapsed < frame_interval:
+                        time.sleep(frame_interval - elapsed)
     finally:
         try:
             sr.close()

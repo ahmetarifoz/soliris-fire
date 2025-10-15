@@ -1,0 +1,19 @@
+# Python cache and venv
+__pycache__/
+*.pyc
+venv/
+
+# Git and IDE
+.git/
+.vscode/
+
+# Large artifacts; mount at runtime instead of baking into image
+models/
+streams/
+*.mp4
+*.avi
+*.mkv
+
+# Local environment/config overrides
+*.local.yaml
+.env

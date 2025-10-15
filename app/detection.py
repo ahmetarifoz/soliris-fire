@@ -1,14 +1,14 @@
 from __future__ import annotations
 
+import base64
 import time
 from typing import Dict, Iterable, Optional, Union
 
 import cv2
-import numpy as np
 from loguru import logger
 from ultralytics import YOLO
 
-from .alert import send_webhook
+from .alert import send_webhook, send_op500_trigger
 from .filters import min_area_ok
 from .fire_size_calculator import pixel_metrics
 from .smoothing import TemporalSmoother
@@ -76,7 +76,7 @@ class SmokeDetector:
         self.model = YOLO(model_path)
         self.model.to("cuda" if self.use_cuda else "cpu")
         self.nightdet = NightModeDetector(
-            sat_thresh=0.18, bright_thresh=0.35, corr_thresh=0.985, persist=3
+            sat_thresh=0.18, bright_thresh=0.30, corr_thresh=0.985, persist=2
         )
         # Load night mode model if provided
         self.night_model = None
@@ -106,9 +106,13 @@ class SmokeDetector:
         self.webhook_secret = webhook_secret
         self.camera_id = camera_id
         self.send_crop = send_crop
+        # OP500 integration
+        self.op500_enabled: bool = False
+        self.op500_base_url: Optional[str] = None
+        self.op500_rtp_port: Optional[int] = None
 
         # Internally we keep a low confidence threshold and apply the strict checks outside
-        self._min_conf_for_model = 0.15
+        self._min_conf_for_model = 0.12  # Dengeli threshold (false positive azaltmak için)
 
         logger.info(
             "Loaded model {} (device={}, half={}, imgsz={}, iou={:.2f})",
@@ -134,7 +138,8 @@ class SmokeDetector:
                 "box_area_px": metrics["box_area_px"],
             },
         }
-        if self.send_crop:
+        # Send crop for fire class only
+        if label == "fire":
             x1i, y1i, x2i, y2i = map(lambda value: max(0, int(value)), (x1, y1, x2, y2))
             crop = frame[y1i:y2i, x1i:x2i]
             if crop.size > 0:
@@ -142,8 +147,8 @@ class SmokeDetector:
                     ".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 80]
                 )
                 if success:
-                    # Using hex keeps the payload ASCII-only; replace with base64 if needed.
-                    payload["crop_base64"] = buf.tobytes().hex()
+                    # Base64 encode the crop image
+                    payload["crop_base64"] = base64.b64encode(buf.tobytes()).decode('utf-8')
         return payload
 
     def _normalize_model_name(self, cls_idx: int, model=None) -> str:
@@ -226,4 +231,17 @@ class SmokeDetector:
         return run_model(sec)
         
     async def maybe_alert(self, payload: dict):
+        # Always keep legacy webhook
         await send_webhook(self.webhook_url, payload, self.webhook_secret)
+        # Optional OP500 trigger
+        try:
+            if self.op500_enabled and self.op500_base_url and self.op500_rtp_port:
+                event_type = payload.get("label", "")
+                if event_type:
+                    await send_op500_trigger(
+                        base_url=self.op500_base_url,
+                        port=int(self.op500_rtp_port),
+                        event_type=str(event_type),
+                    )
+        except Exception as e:
+            logger.warning("OP500 trigger error: {}", e)

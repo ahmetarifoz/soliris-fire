@@ -24,6 +24,7 @@ class AppCfg(BaseModel):
     night_model_path: str = ""
     device: Literal["cuda", "cpu"] = "cuda"
     enable_hud: bool = False
+    imgsz: int = 640  # Model inference size (640, 1280, etc.)
 
 
 class DetectCfg(BaseModel):
@@ -79,6 +80,11 @@ class WebhookCfg(BaseModel):
     hmac_secret: str = ""
 
 
+class Op500Cfg(BaseModel):
+    enabled: bool = False
+    base_url: Optional[HttpUrl] = None
+
+
 # ---------------- Ingest (FFmpeg/OpenCV) ----------------
 
 
@@ -118,6 +124,8 @@ class StreamCfg(BaseModel):
     ffmpeg_hw: Optional[Literal["cuda"]] = None
     queue_size: Optional[int] = None
     reconnect_seconds: Optional[float] = None
+    rtp_port: Optional[int] = None  # RTP port for OP500 trigger mapping
+    rtp_loopback_enabled: bool = False  # Enable RTP loopback (send frames back to RTP port)
 
     @field_validator(
         "backend", "ffmpeg_hw", "queue_size", "reconnect_seconds", mode="before"
@@ -134,6 +142,7 @@ class Cfg(BaseModel):
     ingest: IngestCfg = IngestCfg()
     detect: DetectCfg
     webhook: WebhookCfg
+    op500: Optional[Op500Cfg] = None
     streams: List[StreamCfg]
 
 

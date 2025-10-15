@@ -1,7 +1,6 @@
 import os
 import platform
 import time
-import shlex
 import subprocess
 import threading
 import queue
@@ -107,6 +106,8 @@ class StreamReader:
         ffmpeg_loglevel: str = "warning",
         queue_size: int = 2,
         ffmpeg_bin: str | None = None,  # "C:/ffmpeg/bin/ffmpeg.exe" ya da None => PATH
+        rtp_output_host: str = "127.0.0.1",  # RTP output host
+        rtp_output_port: int | None = None,  # RTP output port
     ):
         self.source = source
         self.reconnect_delay = reconnect_delay
@@ -133,6 +134,12 @@ class StreamReader:
         self._frame_bytes = self.width * self.height * 3  # bgr24
         self._stderr_tail = deque(maxlen=80)
         self._use_scale_cuda = False  # run-time keşif
+        
+        # RTP output
+        self.rtp_output_host = rtp_output_host
+        self.rtp_output_port = rtp_output_port
+        self._rtp_proc = None
+        self._rtp_enabled = rtp_output_port is not None
 
     # ---------- yardımcılar ----------
     def _has_filter(self, name: str) -> bool:
@@ -175,23 +182,27 @@ class StreamReader:
             # Tamamı CPU
             vf = f"scale={self.width}:{self.height},format=bgr24"
 
-        args = [
+        # Kaynak türünü belirle (RTSP mi SDP/RTP mi?)
+        src = self.source
+        is_rtsp = isinstance(src, str) and src.startswith("rtsp://")
+        is_sdp_scheme = isinstance(src, str) and src.startswith("sdp://")
+        is_sdp_file = isinstance(src, str) and src.lower().endswith(".sdp")
+
+        # SDP şemasında gerçek dosya yolunu çıkar
+        sdp_path = src[6:] if is_sdp_scheme else src
+
+        common = [
             self.ffmpeg_bin,
             "-hide_banner",
             "-loglevel",
             self.ffmpeg_loglevel,
-            # RTSP giriş opsiyonları
-            "-rtsp_transport",
-            "tcp",
-            "-rtsp_flags",
-            "prefer_tcp",
             # Donanım decode (GİRİŞTEN ÖNCE)
             "-hwaccel",
             "cuda",
             "-hwaccel_output_format",
             "cuda",
             "-c:v",
-            "h264_cuvid",  # RTX 3060 NVDEC
+            "h264_cuvid",  # NVDEC (H.264)
             # Tolerans ayarları (girdi tarafı)
             "-fflags",
             "nobuffer",
@@ -202,13 +213,38 @@ class StreamReader:
             "-flags",
             "low_delay",
             "-probesize",
-            "1M",  # büyük örnekleme
+            "1M",
             "-analyzeduration",
-            "200000",  # ~0.2s
-            # Girdi
-            "-i",
-            self.source,
-            # Çıkış
+            "200000",
+        ]
+
+        args = list(common)
+
+        if is_rtsp:
+            # RTSP giriş opsiyonları yalnızca RTSP için
+            args += [
+                "-rtsp_transport",
+                "tcp",
+                "-rtsp_flags",
+                "prefer_tcp",
+                "-i",
+                src,
+            ]
+        elif is_sdp_scheme or is_sdp_file:
+            # SDP/RTP için protokol whitelisti gerekli (RTP/RTCP ve dosya okuma)
+            args += [
+                "-protocol_whitelist",
+                "file,udp,rtp,tcp",
+                "-i",
+                sdp_path,
+            ]
+        else:
+            # Diğer kaynaklar (dosya vb.)
+            # -re flag'i ile native frame rate'de oku (video dosyaları için)
+            args += ["-re", "-i", src]
+
+        # Çıkış (ham BGR24)
+        args += [
             "-an",
             "-vf",
             vf,
@@ -282,6 +318,12 @@ class StreamReader:
                 self.proc.kill()
             except Exception:
                 pass
+            
+            # Video dosyası için normal exit (code 0) ise ve loop_file=False ise dur
+            if self._is_file and not self.loop_file and rc == 0:
+                logger.info("Video file finished, stopping stream reader")
+                break
+            
             time.sleep(self.reconnect_delay)
 
     def _start_ffmpeg(self):
@@ -371,19 +413,91 @@ class StreamReader:
             if getattr(frame, "ndim", 0) == 3:
                 yield frame
 
+    def _start_rtp_sender(self):
+        """Start FFmpeg process to send frames via RTP."""
+        if not self._rtp_enabled or self._rtp_proc:
+            return
+        
+        try:
+            rtp_url = f"rtp://{self.rtp_output_host}:{self.rtp_output_port}"
+            cmd = [
+                self.ffmpeg_bin,
+                "-hide_banner",
+                "-loglevel", "error",
+                "-f", "rawvideo",
+                "-pix_fmt", "bgr24",
+                "-s", f"{self.width}x{self.height}",
+                "-framerate", "25",  # Input framerate
+                "-i", "pipe:0",
+                "-c:v", "libx264",
+                "-preset", "ultrafast",
+                "-tune", "zerolatency",
+                "-g", "50",  # GOP size
+                "-bf", "0",  # No B-frames for low latency
+                "-r", "25",  # Output framerate
+                "-f", "rtp",
+                rtp_url
+            ]
+            
+            self._rtp_proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=10**7
+            )
+            logger.info("RTP sender started: {}", rtp_url)
+        except Exception as e:
+            logger.error("Failed to start RTP sender: {}", e)
+            self._rtp_proc = None
+    
+    def _send_frame_to_rtp(self, frame):
+        """Send a single frame to RTP output."""
+        if not self._rtp_enabled or not self._rtp_proc:
+            return
+        
+        try:
+            if self._rtp_proc.poll() is not None:
+                logger.warning("RTP sender died, restarting...")
+                self._start_rtp_sender()
+                return
+            
+            # Convert frame to bytes and send
+            frame_bytes = frame.tobytes()
+            self._rtp_proc.stdin.write(frame_bytes)
+            self._rtp_proc.stdin.flush()
+        except BrokenPipeError:
+            logger.warning("RTP pipe broken, restarting sender...")
+            self._rtp_proc = None
+            self._start_rtp_sender()
+        except Exception as e:
+            logger.error("Error sending frame to RTP: {}", e)
+
     def close(self):
         if self.backend == "ffmpeg":
             self._stop.set()
             if self.proc:
                 try:
                     self.proc.kill()
+                    self.proc.wait(timeout=1)
                 except Exception:
                     pass
-            if self._t:
-                self._t.join(timeout=2)
+            # Thread is daemon, no need to join - it will die with main process
         else:
             try:
                 if self.cap:
                     self.cap.release()
             except Exception:
                 pass
+        
+        # Close RTP sender
+        if self._rtp_proc:
+            try:
+                self._rtp_proc.stdin.close()
+                self._rtp_proc.terminate()
+                self._rtp_proc.wait(timeout=1)
+            except Exception:
+                try:
+                    self._rtp_proc.kill()
+                except Exception:
+                    pass

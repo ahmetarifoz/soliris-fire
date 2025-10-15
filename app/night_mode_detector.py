@@ -1,4 +1,5 @@
-import cv2, numpy as np
+import cv2
+import numpy as np
 from collections import deque
 
 class NightModeDetector:
@@ -57,9 +58,11 @@ class NightModeDetector:
     def update(self, frame_bgr) -> bool:
         s, v, corr, cstd = self._features(frame_bgr)
 
-        # iki yol: (1) düşük S+V, (2) çok yüksek RGB korelasyonu ve düşük renk farkı
-        rule1 = (s < self.sat_thresh) and (v < self.bright_thresh)
-        rule2 = (corr > self.corr_thresh) and (cstd < 0.03)  # ~gri benzeri
+        # iki yol: (1) düşük S+V (ama çok parlak değil - alevler parlak olabilir), 
+        #         (2) çok yüksek RGB korelasyonu ve düşük renk farkı
+        # Parlak sahneleri (V > 0.6) gece olarak algılama - bunlar beyaz alevler olabilir
+        rule1 = (s < self.sat_thresh) and (v < self.bright_thresh) and (v < 0.6)
+        rule2 = (corr > self.corr_thresh) and (cstd < 0.03) and (v < 0.5)  # ~gri benzeri ama karanlık
 
         is_night_like = bool(rule1 or rule2)
         self.buf.append(is_night_like)
