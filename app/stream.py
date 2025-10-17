@@ -229,20 +229,47 @@ class StreamReader:
         use_scale_npp = self._has_filter("scale_npp")
         use_scale_cuda = (self.ffmpeg_hw == "cuda") and self._has_filter("scale_cuda")
 
+        # Quality enhancement filters
         if self.ffmpeg_hw == "cuda" and use_scale_npp:
-            # NVDEC -> GPU scale (NPP) -> CPU'ya indir -> BGR24
-            # Lanczos interpolation for best quality
-            vf = f"scale_npp={self.width}:{self.height}:interp_algo=super,hwdownload,format=nv12,format=bgr24"
+            # NVDEC -> GPU scale (NPP) -> Denoise -> Sharpen -> CPU'ya indir -> BGR24
+            # Super sampling for best quality + post-processing
+            vf = (
+                f"scale_npp={self.width}:{self.height}:interp_algo=super,"
+                f"hwdownload,format=nv12,"
+                f"hqdn3d=1.5:1.5:6:6,"  # Denoise (light)
+                f"unsharp=5:5:0.8:5:5:0.0,"  # Sharpen
+                f"eq=contrast=1.05:brightness=0.02:saturation=1.1,"  # Color enhancement
+                f"format=bgr24"
+            )
         elif self.ffmpeg_hw == "cuda" and use_scale_cuda:
-            # NVDEC -> GPU scale (scale_cuda) -> CPU'ya indir -> BGR24
-            vf = f"scale_cuda={self.width}:{self.height}:interp_algo=lanczos,hwdownload,format=nv12,format=bgr24"
+            # NVDEC -> GPU scale (scale_cuda) -> Post-processing -> CPU'ya indir -> BGR24
+            vf = (
+                f"scale_cuda={self.width}:{self.height}:interp_algo=lanczos,"
+                f"hwdownload,format=nv12,"
+                f"hqdn3d=1.5:1.5:6:6,"  # Denoise
+                f"unsharp=5:5:0.8:5:5:0.0,"  # Sharpen
+                f"eq=contrast=1.05:brightness=0.02:saturation=1.1,"  # Color enhancement
+                f"format=bgr24"
+            )
         elif self.ffmpeg_hw == "cuda":
-            # NVDEC -> CPU'ya indir -> CPU scale -> BGR24
-            # Lanczos for best quality
-            vf = f"hwdownload,format=nv12,scale={self.width}:{self.height}:flags=lanczos,format=bgr24"
+            # NVDEC -> CPU'ya indir -> CPU scale + post-processing -> BGR24
+            vf = (
+                f"hwdownload,format=nv12,"
+                f"scale={self.width}:{self.height}:flags=lanczos,"  # Best scaling
+                f"hqdn3d=1.5:1.5:6:6,"  # Denoise
+                f"unsharp=5:5:0.8:5:5:0.0,"  # Sharpen
+                f"eq=contrast=1.05:brightness=0.02:saturation=1.1,"  # Color enhancement
+                f"format=bgr24"
+            )
         else:
-            # Tamamı CPU - Lanczos for best quality
-            vf = f"scale={self.width}:{self.height}:flags=lanczos,format=bgr24"
+            # Tamamı CPU - Full quality pipeline
+            vf = (
+                f"scale={self.width}:{self.height}:flags=lanczos,"
+                f"hqdn3d=1.5:1.5:6:6,"  # Denoise
+                f"unsharp=5:5:0.8:5:5:0.0,"  # Sharpen
+                f"eq=contrast=1.05:brightness=0.02:saturation=1.1,"  # Color enhancement
+                f"format=bgr24"
+            )
 
         # Kaynak türünü belirle (RTSP mi SDP/RTP mi?)
         src = self.source
@@ -266,7 +293,7 @@ class StreamReader:
             "-hwaccel_device",
             "0",  # GPU 0
             "-extra_hw_frames",
-            "8",  # Extra GPU buffer frames for smoother decode
+            "10",  # Extra GPU buffer frames (increased for quality)
             "-c:v",
             "h264_cuvid",  # NVDEC (H.264)
             "-deint",
@@ -274,7 +301,12 @@ class StreamReader:
             "-drop_second_field",
             "0",  # Keep both fields for quality
             "-surfaces",
-            "8",  # Number of decode surfaces (more = smoother)
+            "10",  # Number of decode surfaces (increased)
+            "-resize",
+            f"{self.width}x{self.height}",  # Hardware resize in decoder
+            # Quality flags
+            "-flags2",
+            "+export_mvs",  # Export motion vectors for better quality
             # Tolerans ayarları (girdi tarafı)
             "-fflags",
             "+nobuffer+fastseek+flush_packets",
