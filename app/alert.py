@@ -39,7 +39,7 @@ async def send_op500_trigger(base_url: str, port: int, event_type: str):
     url = f"{base_url.rstrip('/')}/trigger/{port}?type={event_type}"
 
     logger.error(url)
-    async with httpx.AsyncClient(timeout=5.0) as client:
+    async with httpx.AsyncClient(timeout=30.0) as client:
         try:
             r = await client.post(url, json={})
             logger.error(r)
@@ -49,3 +49,4 @@ async def send_op500_trigger(base_url: str, port: int, event_type: str):
                 logger.warning("Trigger failed ({}): {}", r.status_code, r.text)
         except Exception as e:
             logger.error("Trigger send error: {}", e)
+

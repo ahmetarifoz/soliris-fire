@@ -112,7 +112,7 @@ class SmokeDetector:
         self.op500_rtp_port: Optional[int] = None
 
         # Internally we keep a low confidence threshold and apply the strict checks outside
-        self._min_conf_for_model = 0.12  # Dengeli threshold (false positive azaltmak için)
+        self._min_conf_for_model = 0.03  # Dengeli threshold (false positive azaltmak için)
 
         logger.info(
             "Loaded model {} (device={}, half={}, imgsz={}, iou={:.2f})",
@@ -122,7 +122,7 @@ class SmokeDetector:
             self.imgsz,
             self.iou,
         )
-
+      
     def _prepare_payload(self, frame, label: str, conf: float, xyxy):
         x1, y1, x2, y2 = map(float, xyxy)
         height, width = frame.shape[:2]
@@ -153,6 +153,7 @@ class SmokeDetector:
 
     def _normalize_model_name(self, cls_idx: int, model=None) -> str:
         """Ultralytics models may expose class names as a list or dict."""
+       
         if model is None:
             model = self.model
         names = model.names

@@ -143,7 +143,7 @@ class StreamReader:
         self._rtp_enabled = rtp_output_port is not None
         self._rtp_active = False  # Track if RTP is actively streaming
         self._rtp_last_frame_time = 0.0
-        self._rtp_stream_duration = 30.0  # Stream for 30 seconds after detection
+        self._rtp_stream_duration = 720.0  # Stream for 30 seconds after detection
 
     # ---------- yardımcılar ----------
     def _parse_rtp_info_from_source(self):

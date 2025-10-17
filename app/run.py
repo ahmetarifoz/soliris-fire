@@ -15,6 +15,7 @@ os.environ["PATH"] = r"C:\ffmpeg\bin;" + os.environ.get("PATH", "")
 def main():
     stream = cfg.streams[0]
     ingest = resolve_stream_ingest(cfg, stream)
+   
 
     # StreamReader: FFmpeg/CUDA veya OpenCV, config'e göre
     sr = StreamReader(
@@ -58,7 +59,6 @@ def main():
         det.op500_rtp_port = stream.rtp_port
 
     # RTP sender will be started automatically on first detection (detection-triggered mode)
-    
     frame_idx = 0
     target_fps = 25.0  # Target FPS for video playback
     frame_interval = 1.0 / target_fps
@@ -88,6 +88,8 @@ def main():
             if payload:
                 # tek seferlik kısa async çağrı
                 asyncio.run(det.maybe_alert(payload))
+
+               
                 
                 # Trigger RTP streaming on detection
                 if stream.rtp_loopback_enabled and stream.rtp_port:

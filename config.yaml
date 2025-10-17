@@ -11,19 +11,19 @@ ingest:
     hw: cuda 
     bin_path: "C:/ffmpeg/bin/ffmpeg.exe"               # cuda | null (CPU)
     loglevel: warning        # ffmpeg log seviyesi
-    width: 1280              # çıkış frame boyutu
-    height: 720
+    width: 1920              # çıkış frame boyutu
+    height: 1080
     queue_size: 3            # bounded queue, dolarsa en eskisini at
     reconnect_seconds: 2.0   # kopunca yeniden bağlanma aralığı
 
 detect:
   classes: ["fire", "smoke"]
-  conf: { fire: 0.15, smoke: 0.15 }  # Fire için artırıldı (false positive azaltmak için)
-  min_area: { fire: 400, smoke: 1000 }  # Daha büyük alan gerekli (statik kırmızı nesneleri filtrele)
-  cooldown_seconds: { fire: 20, smoke: 10 }
-  temporal_window: 7  # Orta uzunlukta pencere
-  temporal_min_hits: { fire: 3, smoke: 3 }  # 3 frame üst üste görmeli (hareket/parıldama kontrolü)
-  frame_skip: 5  # Her 2. frame'i kontrol et
+  conf: { fire: 0.03, smoke: 0.15 }  # Fire için artırıldı (false positive azaltmak için)
+  min_area: { fire: 50, smoke: 1000 }  # Daha büyük alan gerekli (statik kırmızı nesneleri filtrele)
+  cooldown_seconds: { fire: 10, smoke: 10 }
+  temporal_window: 3  # Orta uzunlukta pencere
+  temporal_min_hits: { fire: 2, smoke: 3 }  # 3 frame üst üste görmeli (hareket/parıldama kontrolü)
+  frame_skip: 2  # Her 2. frame'i kontrol et
   size_pct_small: 0.002
   size_pct_medium: 0.010
 
@@ -33,16 +33,16 @@ webhook:
 
 # OP500 tetikleyici ayarları (opsiyonel). Eski webhook sistemi aynen çalışmaya devam eder.
 op500:
-  enabled: false                    # OP500 tetikleyicisi aktif
-  base_url: http://10.40.240.80:8884/api/v1/
+  enabled: true                    # OP500 tetikleyicisi aktif
+  base_url: http://10.40.68.51:8884/api/v1/
 
 streams:
   - camera_id: RTP-10160
     source: ./streams/cam1.sdp
     # source: "./fire-test.mp4"
     backend: ffmpeg          # RTP/SDP dinleme için FFmpeg
-    width: 1280
-    height: 720
+    width: 1920   
+    height: 1080
     ffmpeg_hw: inherit       # inherit | cuda | null
     reconnect_seconds: inherit
     queue_size: inherit
