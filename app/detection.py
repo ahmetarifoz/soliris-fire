@@ -209,14 +209,19 @@ class SmokeDetector:
                 if not min_area_ok(xyxy, int(self.min_area_map[label])):
                     continue
 
+                # Check cooldown BEFORE temporal update
+                now = time.time()
+                if now - self.last_alert[label] < float(self.cooldown_map[label]):
+                    # Still in cooldown, skip this detection entirely
+                    seen_true[label] = True
+                    continue
+
                 if self.temporal[label].update(label, True):
                     seen_true[label] = True
-                    now = time.time()
-                    if now - self.last_alert[label] >= float(self.cooldown_map[label]):
-                        payload = self._prepare_payload(frame, label, conf, xyxy)
-                        self.last_alert[label] = now
-                        logger.debug("Alert prepared for {} (conf={:.3f}) via {}", label, conf, "night" if m is self.night_model else "day")
-                        return payload
+                    payload = self._prepare_payload(frame, label, conf, xyxy)
+                    self.last_alert[label] = now
+                    logger.debug("Alert prepared for {} (conf={:.3f}) via {}", label, conf, "night" if m is self.night_model else "day")
+                    return payload
                 else:
                     seen_true[label] = True
 
