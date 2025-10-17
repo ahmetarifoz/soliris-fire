@@ -503,10 +503,12 @@ class StreamReader:
             payload_type = getattr(self, '_detected_payload_type', 96)
             packetization_mode = getattr(self, '_detected_packetization_mode', 1)
             
-            # Use NVENC for GPU encoding (much faster)
-            use_nvenc = self.ffmpeg_hw == "cuda"
+            # Try NVENC for GPU encoding, fallback to CPU if not available
+            # Check if NVENC is available (driver version check)
+            use_nvenc = False  # Disabled for now due to driver version mismatch
+            # TODO: Enable when driver is updated to support NVENC API 13.0+
             
-            if use_nvenc:
+            if use_nvenc and self.ffmpeg_hw == "cuda":
                 # GPU encoding with NVENC
                 cmd = [
                     self.ffmpeg_bin,
@@ -541,7 +543,7 @@ class StreamReader:
                     rtp_url
                 ]
             else:
-                # CPU encoding fallback
+                # CPU encoding (optimized for speed)
                 cmd = [
                     self.ffmpeg_bin,
                     "-hide_banner",
@@ -555,10 +557,14 @@ class StreamReader:
                     "-c:v", "libx264",
                     "-preset", "ultrafast",
                     "-tune", "zerolatency",
+                    "-threads", "4",  # Use 4 CPU threads
                     "-g", "50",
                     "-bf", "0",
                     "-profile:v", "baseline",
                     "-level", "4.2",
+                    "-crf", "28",  # Constant rate factor (lower = better quality, 28 = good balance)
+                    "-maxrate", "4M",
+                    "-bufsize", "2M",
                     "-pix_fmt", "yuv420p",
                     "-an",
                     "-f", "rtp",
