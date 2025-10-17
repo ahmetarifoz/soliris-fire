@@ -492,29 +492,25 @@ class StreamReader:
             cmd = [
                 self.ffmpeg_bin,
                 "-hide_banner",
-                "-loglevel", "error",
+                "-loglevel", "warning",  # Changed to see errors
                 "-f", "rawvideo",
                 "-pix_fmt", "bgr24",
                 "-s", f"{self.width}x{self.height}",
-                "-framerate", "25",  # Input framerate
+                "-framerate", "25",
                 "-i", "pipe:0",
                 "-c:v", "libx264",
                 "-preset", "ultrafast",
                 "-tune", "zerolatency",
-                "-g", "50",  # GOP size
-                "-bf", "0",  # No B-frames for low latency
-                "-profile:v", "baseline",  # H.264 baseline profile
+                "-g", "50",
+                "-bf", "0",
+                "-profile:v", "baseline",
                 "-level", "4.2",
-                "-r", "25",  # Output framerate
+                "-pix_fmt", "yuv420p",  # Explicit output pixel format
+                "-an",  # No audio
                 "-f", "rtp",
-                "-payload_type", str(payload_type),  # Use SDP payload type
+                "-payload_type", str(payload_type),
                 rtp_url
             ]
-            
-            # Add packetization mode if not default
-            if packetization_mode == 1:
-                # Mode 1 is default for RTP, no extra flag needed
-                pass
             
             self._rtp_proc = subprocess.Popen(
                 cmd,
@@ -523,6 +519,21 @@ class StreamReader:
                 stderr=subprocess.PIPE,
                 bufsize=10**7
             )
+            
+            # Start stderr reader thread
+            def read_stderr():
+                for line in iter(self._rtp_proc.stderr.readline, b''):
+                    try:
+                        msg = line.decode('utf-8', errors='ignore').strip()
+                        if msg:
+                            logger.warning("RTP FFmpeg: {}", msg)
+                    except Exception:
+                        pass
+            
+            import threading
+            stderr_thread = threading.Thread(target=read_stderr, daemon=True)
+            stderr_thread.start()
+            
             self._rtp_active = True
             self._rtp_last_frame_time = time.time()
             logger.info("RTP sender started (detection-triggered): {} [payload_type={}, packetization_mode={}]", 
@@ -576,9 +587,22 @@ class StreamReader:
             return
         
         try:
+            # Check if process is still alive
             if self._rtp_proc.poll() is not None:
-                logger.warning("RTP sender died, restarting...")
-                self._start_rtp_sender()
+                rc = self._rtp_proc.returncode
+                logger.error("RTP sender died with code {}. Not restarting to avoid loop.", rc)
+                self._rtp_active = False
+                self._rtp_proc = None
+                return
+            
+            # Validate frame
+            if frame is None or frame.size == 0:
+                return
+            
+            # Ensure correct shape
+            if frame.shape[0] != self.height or frame.shape[1] != self.width:
+                logger.warning("Frame size mismatch: {}x{} expected {}x{}", 
+                             frame.shape[1], frame.shape[0], self.width, self.height)
                 return
             
             # Convert frame to bytes and send
@@ -586,12 +610,12 @@ class StreamReader:
             self._rtp_proc.stdin.write(frame_bytes)
             self._rtp_proc.stdin.flush()
         except BrokenPipeError:
-            logger.warning("RTP pipe broken, restarting sender...")
+            logger.error("RTP pipe broken, stopping sender")
             self._rtp_proc = None
             self._rtp_active = False
-            self._start_rtp_sender()
         except Exception as e:
             logger.error("Error sending frame to RTP: {}", e)
+            self._rtp_active = False
 
     def close(self):
         if self.backend == "ffmpeg":
