@@ -29,6 +29,8 @@ def main():
         # OpenCV yolunda da kullanılacak genel ayarlar:
         prefer_hw_accel=(cfg.app.device == "cuda"),
         # RTP output configuration (only if loopback enabled)
+        # Host will be auto-detected from SDP/source, port from config
+        rtp_output_host=None,  # Auto-detect from source
         rtp_output_port=stream.rtp_port if stream.rtp_loopback_enabled else None,
     )
 
@@ -91,12 +93,14 @@ def main():
                 if stream.rtp_loopback_enabled and stream.rtp_port:
                     sr.trigger_rtp_stream()
 
-            # Send frame to RTP if streaming is active (detection-triggered)
+            # Draw detection boxes for RTP output and HUD
+            vis = hud_mod.draw_boxes(frame, dets) if dets else frame
+            
+            # Send frame with detections to RTP if streaming is active
             if stream.rtp_loopback_enabled and stream.rtp_port:
-                sr._send_frame_to_rtp(frame)
+                sr._send_frame_to_rtp(vis)
 
             if cfg.app.enable_hud:
-                vis = hud_mod.draw_boxes(frame, dets)
                 cv2.imshow(stream.camera_id, vis)
                 
                 # Calculate wait time for proper frame pacing

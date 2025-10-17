@@ -106,7 +106,7 @@ class StreamReader:
         ffmpeg_loglevel: str = "warning",
         queue_size: int = 2,
         ffmpeg_bin: str | None = None,  # "C:/ffmpeg/bin/ffmpeg.exe" ya da None => PATH
-        rtp_output_host: str = "127.0.0.1",  # RTP output host
+        rtp_output_host: str | None = None,  # RTP output host (None = auto-detect from source)
         rtp_output_port: int | None = None,  # RTP output port
     ):
         self.source = source
@@ -135,8 +135,9 @@ class StreamReader:
         self._stderr_tail = deque(maxlen=80)
         self._use_scale_cuda = False  # run-time keşif
         
-        # RTP output
-        self.rtp_output_host = rtp_output_host
+        # RTP output - auto-detect host/port from source if not specified
+        self._parse_rtp_info_from_source()
+        self.rtp_output_host = rtp_output_host or self._detected_host or "127.0.0.1"
         self.rtp_output_port = rtp_output_port
         self._rtp_proc = None
         self._rtp_enabled = rtp_output_port is not None
@@ -145,6 +146,62 @@ class StreamReader:
         self._rtp_stream_duration = 30.0  # Stream for 30 seconds after detection
 
     # ---------- yardımcılar ----------
+    def _parse_rtp_info_from_source(self):
+        """Parse RTP host/port/payload from SDP file or UDP source."""
+        self._detected_host = None
+        self._detected_port = None
+        self._detected_payload_type = 96  # Default H.264 payload type
+        self._detected_packetization_mode = 1  # Default
+        
+        # Check if source is SDP file
+        if self.source.lower().endswith(".sdp") or "sdp://" in self.source.lower():
+            sdp_path = self.source.replace("sdp://", "")
+            try:
+                with open(sdp_path, "r") as f:
+                    for line in f:
+                        # Parse connection line: c=IN IP4 10.40.240.79
+                        if line.startswith("c=IN IP4"):
+                            parts = line.strip().split()
+                            if len(parts) >= 3:
+                                self._detected_host = parts[2]
+                        # Parse media line: m=video 10160 RTP/AVP 127
+                        elif line.startswith("m=video"):
+                            parts = line.strip().split()
+                            if len(parts) >= 2:
+                                try:
+                                    self._detected_port = int(parts[1])
+                                except ValueError:
+                                    pass
+                            # Get payload type (last number)
+                            if len(parts) >= 4:
+                                try:
+                                    self._detected_payload_type = int(parts[3])
+                                except ValueError:
+                                    pass
+                        # Parse packetization mode: a=fmtp:127 packetization-mode=1
+                        elif line.startswith("a=fmtp:"):
+                            if "packetization-mode=" in line:
+                                import re
+                                match = re.search(r"packetization-mode=(\d+)", line)
+                                if match:
+                                    self._detected_packetization_mode = int(match.group(1))
+                if self._detected_host and self._detected_port:
+                    logger.info("Auto-detected RTP target from SDP: {}:{} (payload={}, packetization={})", 
+                              self._detected_host, self._detected_port, 
+                              self._detected_payload_type, self._detected_packetization_mode)
+            except Exception as e:
+                logger.debug("Could not parse SDP file for RTP info: {}", e)
+        
+        # Check if source is UDP URL
+        elif "udp://" in self.source.lower():
+            import re
+            match = re.search(r"udp://([^:]+):(\d+)", self.source)
+            if match:
+                self._detected_host = match.group(1)
+                self._detected_port = int(match.group(2))
+                logger.info("Auto-detected RTP target from UDP source: {}:{}", 
+                          self._detected_host, self._detected_port)
+    
     def _has_filter(self, name: str) -> bool:
         try:
             out = subprocess.check_output(
@@ -216,9 +273,9 @@ class StreamReader:
             "-flags",
             "low_delay",
             "-probesize",
-            "1M",
+            "50M",  # Increased for RTP streams
             "-analyzeduration",
-            "200000",
+            "5000000",  # 5 seconds
         ]
 
         args = list(common)
@@ -417,7 +474,7 @@ class StreamReader:
                 yield frame
 
     def _start_rtp_sender(self):
-        """Start FFmpeg process to send frames via RTP."""
+        """Start FFmpeg process to send frames via RTP with SDP-compatible settings."""
         if not self._rtp_enabled:
             return
         
@@ -427,6 +484,11 @@ class StreamReader:
         
         try:
             rtp_url = f"rtp://{self.rtp_output_host}:{self.rtp_output_port}"
+            
+            # Get SDP parameters
+            payload_type = getattr(self, '_detected_payload_type', 96)
+            packetization_mode = getattr(self, '_detected_packetization_mode', 1)
+            
             cmd = [
                 self.ffmpeg_bin,
                 "-hide_banner",
@@ -441,10 +503,18 @@ class StreamReader:
                 "-tune", "zerolatency",
                 "-g", "50",  # GOP size
                 "-bf", "0",  # No B-frames for low latency
+                "-profile:v", "baseline",  # H.264 baseline profile
+                "-level", "4.2",
                 "-r", "25",  # Output framerate
                 "-f", "rtp",
+                "-payload_type", str(payload_type),  # Use SDP payload type
                 rtp_url
             ]
+            
+            # Add packetization mode if not default
+            if packetization_mode == 1:
+                # Mode 1 is default for RTP, no extra flag needed
+                pass
             
             self._rtp_proc = subprocess.Popen(
                 cmd,
@@ -455,7 +525,8 @@ class StreamReader:
             )
             self._rtp_active = True
             self._rtp_last_frame_time = time.time()
-            logger.info("RTP sender started (detection-triggered): {}", rtp_url)
+            logger.info("RTP sender started (detection-triggered): {} [payload_type={}, packetization_mode={}]", 
+                       rtp_url, payload_type, packetization_mode)
         except Exception as e:
             logger.error("Failed to start RTP sender: {}", e)
             self._rtp_proc = None
