@@ -4,6 +4,7 @@ app:
   device: cuda
   enable_hud: true
   imgsz: 640  # Model inference size (daha büyük = daha iyi detay, daha yavaş)
+  enhance_quality: fast  # off | fast | full - Görüntü iyileştirme (fast önerilir)
 
 ingest:
   backend: ffmpeg            # ffmpeg | opencv

@@ -231,16 +231,18 @@ class StreamReader:
 
         if self.ffmpeg_hw == "cuda" and use_scale_npp:
             # NVDEC -> GPU scale (NPP) -> CPU'ya indir -> BGR24
-            vf = f"scale_npp={self.width}:{self.height}:interp_algo=lanczos,hwdownload,format=nv12,format=bgr24"
+            # Lanczos interpolation for best quality
+            vf = f"scale_npp={self.width}:{self.height}:interp_algo=super,hwdownload,format=nv12,format=bgr24"
         elif self.ffmpeg_hw == "cuda" and use_scale_cuda:
             # NVDEC -> GPU scale (scale_cuda) -> CPU'ya indir -> BGR24
-            vf = f"scale_cuda={self.width}:{self.height},hwdownload,format=nv12,format=bgr24"
+            vf = f"scale_cuda={self.width}:{self.height}:interp_algo=lanczos,hwdownload,format=nv12,format=bgr24"
         elif self.ffmpeg_hw == "cuda":
             # NVDEC -> CPU'ya indir -> CPU scale -> BGR24
-            vf = f"hwdownload,format=nv12,scale={self.width}:{self.height},format=bgr24"
+            # Lanczos for best quality
+            vf = f"hwdownload,format=nv12,scale={self.width}:{self.height}:flags=lanczos,format=bgr24"
         else:
-            # Tamamı CPU
-            vf = f"scale={self.width}:{self.height},format=bgr24"
+            # Tamamı CPU - Lanczos for best quality
+            vf = f"scale={self.width}:{self.height}:flags=lanczos,format=bgr24"
 
         # Kaynak türünü belirle (RTSP mi SDP/RTP mi?)
         src = self.source
@@ -263,11 +265,13 @@ class StreamReader:
             "cuda",
             "-c:v",
             "h264_cuvid",  # NVDEC (H.264)
+            "-deint",
+            "adaptive",  # Deinterlacing for better quality
+            "-drop_second_field",
+            "0",  # Keep both fields for quality
             # Tolerans ayarları (girdi tarafı)
             "-fflags",
             "nobuffer",
-            "-fflags",
-            "discardcorrupt",
             "-err_detect",
             "ignore_err",
             "-flags",

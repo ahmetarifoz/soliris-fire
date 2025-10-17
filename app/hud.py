@@ -1,11 +1,21 @@
-﻿import cv2
+import cv2
+import time
 from typing import Dict, List, Tuple
 
 # Simple BGR colour palette
 DEFAULT_COLORS = {
-    "fire": (36, 255, 12),   # bright green
-    "smoke": (0, 215, 255),  # amber-ish blue
+    "fire": (0, 0, 255),     # RED for fire (BGR)
+    "smoke": (128, 128, 128),  # Gray for smoke
     "__default__": (255, 120, 0),
+}
+
+# Alert animation state
+_alert_state = {
+    "active": False,
+    "label": "",
+    "start_time": 0.0,
+    "blink_state": False,
+    "last_blink": 0.0
 }
 
 
@@ -53,6 +63,13 @@ def draw_boxes(
     height, width = frame.shape[:2]
     thickness, font_scale = _thickness_for(frame.shape)
     colors = class_colors or DEFAULT_COLORS
+    
+    # Check if fire is detected for alert
+    has_fire = any(det.get("label") == "fire" for det in dets)
+    if has_fire:
+        _alert_state["active"] = True
+        _alert_state["label"] = "FIRE"
+        _alert_state["start_time"] = time.time()
 
     for det in dets:
         x1, y1, x2, y2 = map(int, det["bbox"])
@@ -61,16 +78,36 @@ def draw_boxes(
         label = str(det.get("label", "obj"))
         conf = float(det.get("confidence", 0.0))
         color = colors.get(label, colors["__default__"])
+        
+        # Special styling for fire detection
+        is_fire = label == "fire"
+        box_thickness = thickness * 3 if is_fire else thickness
 
-        # Bounding box
-        cv2.rectangle(frame, (x1, y1), (x2, y2), color, thickness)
+        # Bounding box with thicker line for fire
+        cv2.rectangle(frame, (x1, y1), (x2, y2), color, box_thickness)
+        
+        # Draw corner markers for fire (more prominent)
+        if is_fire:
+            corner_len = min(30, box_w // 4, box_h // 4)
+            # Top-left
+            cv2.line(frame, (x1, y1), (x1 + corner_len, y1), color, box_thickness)
+            cv2.line(frame, (x1, y1), (x1, y1 + corner_len), color, box_thickness)
+            # Top-right
+            cv2.line(frame, (x2, y1), (x2 - corner_len, y1), color, box_thickness)
+            cv2.line(frame, (x2, y1), (x2, y1 + corner_len), color, box_thickness)
+            # Bottom-left
+            cv2.line(frame, (x1, y2), (x1 + corner_len, y2), color, box_thickness)
+            cv2.line(frame, (x1, y2), (x1, y2 - corner_len), color, box_thickness)
+            # Bottom-right
+            cv2.line(frame, (x2, y2), (x2 - corner_len, y2), color, box_thickness)
+            cv2.line(frame, (x2, y2), (x2, y2 - corner_len), color, box_thickness)
 
         # Label background (top-left corner of the box)
-        text = f"{label}:{conf:.2f}"
-        (text_w, text_h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness)
-        pad = 4
+        text = f"{label.upper()}:{conf:.2f}" if is_fire else f"{label}:{conf:.2f}"
+        label_font_scale = font_scale * 1.3 if is_fire else font_scale
+        (text_w, text_h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, label_font_scale, thickness)
+        pad = 6 if is_fire else 4
         x2_bg = x1 + text_w + 2 * pad
-        y2_bg = y1 - 2 + text_h + 2 * pad
         y1_text = max(text_h + 6, y1)
         cv2.rectangle(frame, (x1, y1_text - text_h - 2 * pad), (x2_bg, y1_text), color, -1)
         cv2.putText(
@@ -78,8 +115,8 @@ def draw_boxes(
             text,
             (x1 + pad, y1_text - pad),
             cv2.FONT_HERSHEY_SIMPLEX,
-            font_scale,
-            (0, 0, 0),
+            label_font_scale,
+            (255, 255, 255) if is_fire else (0, 0, 0),
             thickness,
             cv2.LINE_AA,
         )
@@ -95,5 +132,48 @@ def draw_boxes(
         if show_center:
             cx, cy = x1 + box_w // 2, y1 + box_h // 2
             cv2.circle(frame, (cx, cy), max(2, thickness + 1), color, -1)
+    
+    # Draw alert banner if fire detected
+    if _alert_state["active"]:
+        draw_fire_alert(frame)
 
     return frame
+
+
+def draw_fire_alert(frame):
+    """Draw animated fire alert banner at top of frame."""
+    height, width = frame.shape[:2]
+    current_time = time.time()
+    
+    # Blink effect (500ms interval)
+    if current_time - _alert_state["last_blink"] > 0.5:
+        _alert_state["blink_state"] = not _alert_state["blink_state"]
+        _alert_state["last_blink"] = current_time
+    
+    # Only show if blinking is on
+    if not _alert_state["blink_state"]:
+        return
+    
+    # Alert banner dimensions
+    banner_height = int(height * 0.08)  # 8% of frame height
+    banner_y1 = 0
+    banner_y2 = banner_height
+    
+    # Red background with transparency effect
+    overlay = frame.copy()
+    cv2.rectangle(overlay, (0, banner_y1), (width, banner_y2), (0, 0, 255), -1)
+    cv2.addWeighted(overlay, 0.7, frame, 0.3, 0, frame)
+    
+    # Alert text
+    alert_text = "⚠ FIRE DETECTED ⚠"
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    font_scale = min(2.0, banner_height / 40.0)
+    thickness = max(2, int(banner_height / 20))
+    
+    (text_w, text_h), _ = cv2.getTextSize(alert_text, font, font_scale, thickness)
+    text_x = (width - text_w) // 2
+    text_y = (banner_height + text_h) // 2
+    
+    # White text with black outline
+    cv2.putText(frame, alert_text, (text_x, text_y), font, font_scale, (0, 0, 0), thickness + 2, cv2.LINE_AA)
+    cv2.putText(frame, alert_text, (text_x, text_y), font, font_scale, (255, 255, 255), thickness, cv2.LINE_AA)

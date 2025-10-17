@@ -6,6 +6,7 @@ from .config import cfg, resolve_stream_ingest
 from .stream import StreamReader
 from .detection import SmokeDetector
 from . import hud as hud_mod
+from .filters import enhance_frame_fast, enhance_frame_quality
 
 import os
 
@@ -70,12 +71,22 @@ def main():
                           "webcam:" in stream.source or
                           stream.source.isdigit())
     
+    # Get enhancement mode from config
+    enhance_mode = getattr(cfg.app, 'enhance_quality', 'off').lower()
+    
     try:
         for frame in sr.frames():
             if frame is None:
                 continue
             
             frame_start = time.time()
+            
+            # Apply quality enhancement before detection
+            if enhance_mode == 'fast':
+                frame = enhance_frame_fast(frame, enable=True)
+            elif enhance_mode == 'full':
+                frame = enhance_frame_quality(frame, enable=True)
+            # else: 'off' - no enhancement
 
             # frame skip
             frame_idx += 1
