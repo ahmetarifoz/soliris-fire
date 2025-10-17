@@ -58,6 +58,10 @@ def main():
         det.op500_enabled = True
         det.op500_base_url = cfg.op500.base_url.unicode_string()
         det.op500_rtp_port = stream.rtp_port
+        
+        # Also configure StreamReader for OP500 sender registration
+        sr.op500_enabled = True
+        sr.op500_base_url = cfg.op500.base_url.unicode_string()
 
     # RTP sender will be started automatically on first detection (detection-triggered mode)
     frame_idx = 0

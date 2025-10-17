@@ -14,6 +14,7 @@ _alert_state = {
     "active": False,
     "label": "",
     "start_time": 0.0,
+    "last_fire_time": 0.0,  # Last time fire was detected
     "blink_state": False,
     "last_blink": 0.0
 }
@@ -21,6 +22,7 @@ _alert_state = {
 # Fire detection persistence (keep boxes visible for N seconds after detection)
 _fire_detections = {}  # {detection_id: {"bbox": [...], "conf": 0.xx, "last_seen": timestamp}}
 _fire_persistence_duration = 5.0  # seconds
+_alert_persistence_duration = 5.0  # Alert banner stays for 5 seconds after last fire
 
 
 def _thickness_for(frame_shape: Tuple[int, int, int]) -> Tuple[int, float]:
@@ -76,6 +78,7 @@ def draw_boxes(
         _alert_state["active"] = True
         _alert_state["label"] = "FIRE"
         _alert_state["start_time"] = current_time
+        _alert_state["last_fire_time"] = current_time  # Update last fire time
     
     # Update fire detections with persistence
     active_fire_ids = set()
@@ -220,7 +223,11 @@ def draw_boxes(
             )
     
     # Draw alert banner if fire detected (current or persistent)
-    if _alert_state["active"] or len(_fire_detections) > 0:
+    # Keep banner visible for N seconds after last fire detection
+    time_since_last_fire = current_time - _alert_state["last_fire_time"]
+    
+    if has_fire or len(_fire_detections) > 0 or time_since_last_fire < _alert_persistence_duration:
+        _alert_state["active"] = True
         draw_fire_alert(frame)
     else:
         _alert_state["active"] = False

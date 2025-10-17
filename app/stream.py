@@ -7,6 +7,7 @@ import queue
 from collections import deque
 
 import cv2
+import requests
 from loguru import logger
 
 
@@ -144,6 +145,10 @@ class StreamReader:
         self._rtp_active = False  # Track if RTP is actively streaming
         self._rtp_last_frame_time = 0.0
         self._rtp_stream_duration = 720.0  # Stream for 30 seconds after detection
+        
+        # OP500 integration
+        self.op500_base_url = None  # Will be set from config
+        self.op500_enabled = False
 
     # ---------- yardımcılar ----------
     def _parse_rtp_info_from_source(self):
@@ -519,6 +524,37 @@ class StreamReader:
             if getattr(frame, "ndim", 0) == 3:
                 yield frame
 
+    def _register_sender_with_op500(self):
+        """Register RTP sender with OP500 before starting stream."""
+        if not self.op500_enabled or not self.op500_base_url:
+            return True  # Skip if OP500 not enabled
+        
+        try:
+            url = f"{self.op500_base_url.rstrip('/')}/detectors/sender/add"
+            payload = {
+                "host": self.rtp_output_host,
+                "port": self.rtp_output_port,
+                "codec": "h264",
+                "payload_type": getattr(self, '_detected_payload_type', 96)
+            }
+            
+            logger.info("Registering RTP sender with OP500: {} -> {}:{}", 
+                       url, self.rtp_output_host, self.rtp_output_port)
+            
+            response = requests.post(url, json=payload, timeout=5)
+            
+            if response.status_code == 200 or response.status_code == 201:
+                logger.info("OP500 sender registration successful: {}", response.json())
+                return True
+            else:
+                logger.warning("OP500 sender registration failed ({}): {}", 
+                             response.status_code, response.text)
+                return False
+                
+        except Exception as e:
+            logger.error("Failed to register sender with OP500: {}", e)
+            return False
+    
     def _start_rtp_sender(self):
         """Start FFmpeg process to send frames via RTP with SDP-compatible settings."""
         if not self._rtp_enabled:
@@ -631,6 +667,10 @@ class StreamReader:
             encoder = "h264_nvenc (GPU)" if use_nvenc else "libx264 (CPU)"
             logger.info("RTP sender started (detection-triggered): {} [encoder={}, payload_type={}, packetization_mode={}]", 
                        rtp_url, encoder, payload_type, packetization_mode)
+            
+            # Register with OP500 after RTP sender has started
+            if not self._register_sender_with_op500():
+                logger.warning("OP500 sender registration failed after RTP start")
         except Exception as e:
             logger.error("Failed to start RTP sender: {}", e)
             self._rtp_proc = None
