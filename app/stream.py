@@ -258,28 +258,38 @@ class StreamReader:
             "-hide_banner",
             "-loglevel",
             self.ffmpeg_loglevel,
-            # Donanım decode (GİRİŞTEN ÖNCE)
+            # Donanım decode optimizasyonları (GİRİŞTEN ÖNCE)
             "-hwaccel",
             "cuda",
             "-hwaccel_output_format",
             "cuda",
+            "-hwaccel_device",
+            "0",  # GPU 0
+            "-extra_hw_frames",
+            "8",  # Extra GPU buffer frames for smoother decode
             "-c:v",
             "h264_cuvid",  # NVDEC (H.264)
             "-deint",
             "adaptive",  # Deinterlacing for better quality
             "-drop_second_field",
             "0",  # Keep both fields for quality
+            "-surfaces",
+            "8",  # Number of decode surfaces (more = smoother)
             # Tolerans ayarları (girdi tarafı)
             "-fflags",
-            "nobuffer",
+            "+nobuffer+fastseek+flush_packets",
             "-err_detect",
             "ignore_err",
             "-flags",
             "low_delay",
+            "-strict",
+            "experimental",
             "-probesize",
             "50M",  # Increased for RTP streams
             "-analyzeduration",
             "5000000",  # 5 seconds
+            "-thread_queue_size",
+            "512",  # Larger thread queue for better performance
         ]
 
         args = list(common)
@@ -493,28 +503,68 @@ class StreamReader:
             payload_type = getattr(self, '_detected_payload_type', 96)
             packetization_mode = getattr(self, '_detected_packetization_mode', 1)
             
-            cmd = [
-                self.ffmpeg_bin,
-                "-hide_banner",
-                "-loglevel", "warning",  # Changed to see errors
-                "-f", "rawvideo",
-                "-pix_fmt", "bgr24",
-                "-s", f"{self.width}x{self.height}",
-                "-framerate", "25",
-                "-i", "pipe:0",
-                "-c:v", "libx264",
-                "-preset", "ultrafast",
-                "-tune", "zerolatency",
-                "-g", "50",
-                "-bf", "0",
-                "-profile:v", "baseline",
-                "-level", "4.2",
-                "-pix_fmt", "yuv420p",  # Explicit output pixel format
-                "-an",  # No audio
-                "-f", "rtp",
-                "-payload_type", str(payload_type),
-                rtp_url
-            ]
+            # Use NVENC for GPU encoding (much faster)
+            use_nvenc = self.ffmpeg_hw == "cuda"
+            
+            if use_nvenc:
+                # GPU encoding with NVENC
+                cmd = [
+                    self.ffmpeg_bin,
+                    "-hide_banner",
+                    "-loglevel", "warning",
+                    "-f", "rawvideo",
+                    "-pix_fmt", "bgr24",
+                    "-s", f"{self.width}x{self.height}",
+                    "-framerate", "25",
+                    "-thread_queue_size", "512",  # Larger input queue
+                    "-i", "pipe:0",
+                    "-c:v", "h264_nvenc",  # NVIDIA hardware encoder
+                    "-preset", "p1",  # Fastest preset (p1-p7)
+                    "-tune", "ll",  # Low latency
+                    "-rc", "cbr",  # Constant bitrate
+                    "-b:v", "4M",  # 4 Mbps
+                    "-maxrate", "4M",
+                    "-bufsize", "2M",
+                    "-g", "50",  # GOP size
+                    "-bf", "0",  # No B-frames
+                    "-profile:v", "baseline",
+                    "-level", "4.2",
+                    "-spatial-aq", "1",  # Spatial AQ for better quality
+                    "-temporal-aq", "1",  # Temporal AQ
+                    "-rc-lookahead", "0",  # No lookahead for low latency
+                    "-delay", "0",  # Zero delay
+                    "-zerolatency", "1",  # Zero latency mode
+                    "-pix_fmt", "yuv420p",
+                    "-an",
+                    "-f", "rtp",
+                    "-payload_type", str(payload_type),
+                    rtp_url
+                ]
+            else:
+                # CPU encoding fallback
+                cmd = [
+                    self.ffmpeg_bin,
+                    "-hide_banner",
+                    "-loglevel", "warning",
+                    "-f", "rawvideo",
+                    "-pix_fmt", "bgr24",
+                    "-s", f"{self.width}x{self.height}",
+                    "-framerate", "25",
+                    "-thread_queue_size", "512",
+                    "-i", "pipe:0",
+                    "-c:v", "libx264",
+                    "-preset", "ultrafast",
+                    "-tune", "zerolatency",
+                    "-g", "50",
+                    "-bf", "0",
+                    "-profile:v", "baseline",
+                    "-level", "4.2",
+                    "-pix_fmt", "yuv420p",
+                    "-an",
+                    "-f", "rtp",
+                    "-payload_type", str(payload_type),
+                    rtp_url
+                ]
             
             self._rtp_proc = subprocess.Popen(
                 cmd,
@@ -540,8 +590,9 @@ class StreamReader:
             
             self._rtp_active = True
             self._rtp_last_frame_time = time.time()
-            logger.info("RTP sender started (detection-triggered): {} [payload_type={}, packetization_mode={}]", 
-                       rtp_url, payload_type, packetization_mode)
+            encoder = "h264_nvenc (GPU)" if use_nvenc else "libx264 (CPU)"
+            logger.info("RTP sender started (detection-triggered): {} [encoder={}, payload_type={}, packetization_mode={}]", 
+                       rtp_url, encoder, payload_type, packetization_mode)
         except Exception as e:
             logger.error("Failed to start RTP sender: {}", e)
             self._rtp_proc = None

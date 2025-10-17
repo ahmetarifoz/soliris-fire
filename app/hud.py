@@ -18,6 +18,10 @@ _alert_state = {
     "last_blink": 0.0
 }
 
+# Fire detection persistence (keep boxes visible for N seconds after detection)
+_fire_detections = {}  # {detection_id: {"bbox": [...], "conf": 0.xx, "last_seen": timestamp}}
+_fire_persistence_duration = 5.0  # seconds
+
 
 def _thickness_for(frame_shape: Tuple[int, int, int]) -> Tuple[int, float]:
     height, width = frame_shape[:2]
@@ -64,13 +68,36 @@ def draw_boxes(
     thickness, font_scale = _thickness_for(frame.shape)
     colors = class_colors or DEFAULT_COLORS
     
+    current_time = time.time()
+    
     # Check if fire is detected for alert
     has_fire = any(det.get("label") == "fire" for det in dets)
     if has_fire:
         _alert_state["active"] = True
         _alert_state["label"] = "FIRE"
-        _alert_state["start_time"] = time.time()
+        _alert_state["start_time"] = current_time
+    
+    # Update fire detections with persistence
+    active_fire_ids = set()
+    for idx, det in enumerate(dets):
+        if det.get("label") == "fire":
+            det_id = f"fire_{idx}"
+            active_fire_ids.add(det_id)
+            _fire_detections[det_id] = {
+                "bbox": det["bbox"],
+                "conf": det.get("confidence", 0.0),
+                "last_seen": current_time
+            }
+    
+    # Remove old detections (older than persistence duration)
+    expired_ids = []
+    for det_id, det_data in _fire_detections.items():
+        if current_time - det_data["last_seen"] > _fire_persistence_duration:
+            expired_ids.append(det_id)
+    for det_id in expired_ids:
+        del _fire_detections[det_id]
 
+    # Draw all detections (current + persistent)
     for det in dets:
         x1, y1, x2, y2 = map(int, det["bbox"])
         x1, y1, x2, y2 = _clip_box(x1, y1, x2, y2, width, height)
@@ -133,9 +160,70 @@ def draw_boxes(
             cx, cy = x1 + box_w // 2, y1 + box_h // 2
             cv2.circle(frame, (cx, cy), max(2, thickness + 1), color, -1)
     
-    # Draw alert banner if fire detected
-    if _alert_state["active"]:
+    # Draw persistent fire detections (fading out)
+    for det_id, det_data in _fire_detections.items():
+        # Skip if this detection is already drawn in current frame
+        if det_id.startswith("fire_") and int(det_id.split("_")[1]) < len(dets):
+            continue
+        
+        # Calculate fade alpha based on time since last seen
+        time_since_seen = current_time - det_data["last_seen"]
+        if time_since_seen > 0:
+            # Fade from 1.0 to 0.3 over persistence duration
+            alpha = max(0.3, 1.0 - (time_since_seen / _fire_persistence_duration) * 0.7)
+            
+            x1, y1, x2, y2 = map(int, det_data["bbox"])
+            x1, y1, x2, y2 = _clip_box(x1, y1, x2, y2, width, height)
+            box_w, box_h = max(1, x2 - x1), max(1, y2 - y1)
+            conf = det_data["conf"]
+            
+            # Faded red color
+            color = (0, 0, int(255 * alpha))
+            box_thickness = int(thickness * 3 * alpha)
+            
+            # Draw faded box
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, box_thickness)
+            
+            # Draw faded corner markers
+            corner_len = min(30, box_w // 4, box_h // 4)
+            cv2.line(frame, (x1, y1), (x1 + corner_len, y1), color, box_thickness)
+            cv2.line(frame, (x1, y1), (x1, y1 + corner_len), color, box_thickness)
+            cv2.line(frame, (x2, y1), (x2 - corner_len, y1), color, box_thickness)
+            cv2.line(frame, (x2, y1), (x2, y1 + corner_len), color, box_thickness)
+            cv2.line(frame, (x1, y2), (x1 + corner_len, y2), color, box_thickness)
+            cv2.line(frame, (x1, y2), (x1, y2 - corner_len), color, box_thickness)
+            cv2.line(frame, (x2, y2), (x2 - corner_len, y2), color, box_thickness)
+            cv2.line(frame, (x2, y2), (x2, y2 - corner_len), color, box_thickness)
+            
+            # Faded label
+            text = f"FIRE:{conf:.2f} (FADING)"
+            label_font_scale = font_scale * 1.3
+            (text_w, text_h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, label_font_scale, thickness)
+            pad = 6
+            x2_bg = x1 + text_w + 2 * pad
+            y1_text = max(text_h + 6, y1)
+            
+            # Semi-transparent background
+            overlay = frame.copy()
+            cv2.rectangle(overlay, (x1, y1_text - text_h - 2 * pad), (x2_bg, y1_text), color, -1)
+            cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0, frame)
+            
+            cv2.putText(
+                frame,
+                text,
+                (x1 + pad, y1_text - pad),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                label_font_scale,
+                (255, 255, 255),
+                thickness,
+                cv2.LINE_AA,
+            )
+    
+    # Draw alert banner if fire detected (current or persistent)
+    if _alert_state["active"] or len(_fire_detections) > 0:
         draw_fire_alert(frame)
+    else:
+        _alert_state["active"] = False
 
     return frame
 
