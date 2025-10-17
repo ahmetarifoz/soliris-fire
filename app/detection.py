@@ -241,7 +241,7 @@ class SmokeDetector:
                     await send_op500_trigger(
                         base_url=self.op500_base_url,
                         port=int(self.op500_rtp_port),
-                        event_type=str(event_type),
+                        event_type="TEST",
                     )
         except Exception as e:
             logger.warning("OP500 trigger error: {}", e)

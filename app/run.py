@@ -55,9 +55,7 @@ def main():
         det.op500_base_url = cfg.op500.base_url.unicode_string()
         det.op500_rtp_port = stream.rtp_port
 
-    # Start RTP sender if loopback is enabled
-    if stream.rtp_loopback_enabled and stream.rtp_port:
-        sr._start_rtp_sender()
+    # RTP sender will be started automatically on first detection (detection-triggered mode)
     
     frame_idx = 0
     target_fps = 25.0  # Target FPS for video playback
@@ -88,8 +86,12 @@ def main():
             if payload:
                 # tek seferlik kısa async çağrı
                 asyncio.run(det.maybe_alert(payload))
+                
+                # Trigger RTP streaming on detection
+                if stream.rtp_loopback_enabled and stream.rtp_port:
+                    sr.trigger_rtp_stream()
 
-            # Send frame back to RTP (only if loopback enabled)
+            # Send frame to RTP if streaming is active (detection-triggered)
             if stream.rtp_loopback_enabled and stream.rtp_port:
                 sr._send_frame_to_rtp(frame)
 

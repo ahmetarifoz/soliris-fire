@@ -140,6 +140,9 @@ class StreamReader:
         self.rtp_output_port = rtp_output_port
         self._rtp_proc = None
         self._rtp_enabled = rtp_output_port is not None
+        self._rtp_active = False  # Track if RTP is actively streaming
+        self._rtp_last_frame_time = 0.0
+        self._rtp_stream_duration = 30.0  # Stream for 30 seconds after detection
 
     # ---------- yardımcılar ----------
     def _has_filter(self, name: str) -> bool:
@@ -415,8 +418,12 @@ class StreamReader:
 
     def _start_rtp_sender(self):
         """Start FFmpeg process to send frames via RTP."""
-        if not self._rtp_enabled or self._rtp_proc:
+        if not self._rtp_enabled:
             return
+        
+        # Close existing process if any
+        if self._rtp_proc:
+            self._stop_rtp_sender()
         
         try:
             rtp_url = f"rtp://{self.rtp_output_host}:{self.rtp_output_port}"
@@ -446,14 +453,55 @@ class StreamReader:
                 stderr=subprocess.PIPE,
                 bufsize=10**7
             )
-            logger.info("RTP sender started: {}", rtp_url)
+            self._rtp_active = True
+            self._rtp_last_frame_time = time.time()
+            logger.info("RTP sender started (detection-triggered): {}", rtp_url)
         except Exception as e:
             logger.error("Failed to start RTP sender: {}", e)
             self._rtp_proc = None
+            self._rtp_active = False
+    
+    def _stop_rtp_sender(self):
+        """Stop the RTP sender process."""
+        if self._rtp_proc:
+            try:
+                self._rtp_proc.stdin.close()
+                self._rtp_proc.terminate()
+                self._rtp_proc.wait(timeout=1)
+                logger.info("RTP sender stopped")
+            except Exception:
+                try:
+                    self._rtp_proc.kill()
+                except Exception:
+                    pass
+            finally:
+                self._rtp_proc = None
+                self._rtp_active = False
+    
+    def trigger_rtp_stream(self):
+        """Trigger RTP streaming for a duration after detection."""
+        if not self._rtp_enabled:
+            return
+        
+        # Start sender if not active
+        if not self._rtp_active or not self._rtp_proc:
+            self._start_rtp_sender()
+        
+        # Reset the timer
+        self._rtp_last_frame_time = time.time()
     
     def _send_frame_to_rtp(self, frame):
-        """Send a single frame to RTP output."""
-        if not self._rtp_enabled or not self._rtp_proc:
+        """Send a single frame to RTP output if streaming is active."""
+        if not self._rtp_enabled or not self._rtp_active:
+            return
+        
+        # Check if we should stop streaming (timeout)
+        if time.time() - self._rtp_last_frame_time > self._rtp_stream_duration:
+            logger.info("RTP stream timeout, stopping sender")
+            self._stop_rtp_sender()
+            return
+        
+        if not self._rtp_proc:
             return
         
         try:
@@ -469,6 +517,7 @@ class StreamReader:
         except BrokenPipeError:
             logger.warning("RTP pipe broken, restarting sender...")
             self._rtp_proc = None
+            self._rtp_active = False
             self._start_rtp_sender()
         except Exception as e:
             logger.error("Error sending frame to RTP: {}", e)
@@ -492,12 +541,4 @@ class StreamReader:
         
         # Close RTP sender
         if self._rtp_proc:
-            try:
-                self._rtp_proc.stdin.close()
-                self._rtp_proc.terminate()
-                self._rtp_proc.wait(timeout=1)
-            except Exception:
-                try:
-                    self._rtp_proc.kill()
-                except Exception:
-                    pass
+            self._stop_rtp_sender()

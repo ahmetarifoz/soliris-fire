@@ -36,12 +36,13 @@ async def send_op500_trigger(base_url: str, port: int, event_type: str):
     POST {base_url}/trigger/port/{port}?type={event_type}
     Body can be empty JSON ({}). Success is HTTP 200.
     """
-    url = f"{base_url.rstrip('/')}/trigger/port/{port}?type={event_type}"
+    url = f"{base_url.rstrip('/')}/trigger/{port}?type={event_type}"
 
-    print(url)
+    logger.error(url)
     async with httpx.AsyncClient(timeout=5.0) as client:
         try:
             r = await client.post(url, json={})
+            logger.error(r)
             if r.status_code == 200:
                 logger.info("Trigger sent to OP500 on port {} type={}", port, event_type)
             else:
