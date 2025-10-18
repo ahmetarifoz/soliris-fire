@@ -144,7 +144,7 @@ class StreamReader:
         self._rtp_enabled = rtp_output_port is not None
         self._rtp_active = False  # Track if RTP is actively streaming
         self._rtp_last_frame_time = 0.0
-        self._rtp_stream_duration = 720.0  # Stream for 30 seconds after detection
+        self._rtp_stream_duration = 1600.0  # Stream for 30 seconds after detection
         
         # OP500 integration
         self.op500_base_url = None  # Will be set from config

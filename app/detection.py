@@ -248,6 +248,7 @@ class SmokeDetector:
                         base_url=self.op500_base_url,
                         port=int(self.op500_rtp_port),
                         event_type="TEST",
+                        delay_sec=10
                     )
         except Exception as e:
             logger.warning("OP500 trigger error: {}", e)

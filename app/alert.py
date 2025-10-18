@@ -1,6 +1,6 @@
 import hmac, hashlib, json, asyncio, httpx
 from loguru import logger
-
+import asyncio
 
 def _hmac_signature(secret: str, body: dict) -> str:
     msg = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
@@ -30,23 +30,24 @@ async def send_webhook(url: str, payload: dict, secret: str = "", max_retries: i
     logger.error("Webhook failed after retries.")
 
 
-async def send_op500_trigger(base_url: str, port: int, event_type: str):
-    """Send OP500 trigger using required URL shape.
+async def send_op500_trigger(base_url: str, port: int, event_type: str, delay_sec: float = 0):
+    """Send OP500 trigger with optional delay."""
 
-    POST {base_url}/trigger/port/{port}?type={event_type}
-    Body can be empty JSON ({}). Success is HTTP 200.
-    """
+    if delay_sec > 0:
+        logger.info(f"Delaying trigger for {delay_sec} seconds...")
+        await asyncio.sleep(delay_sec)
+
     url = f"{base_url.rstrip('/')}/trigger/{port}?type={event_type}"
-
     logger.error(url)
+
     async with httpx.AsyncClient(timeout=30.0) as client:
         try:
             r = await client.post(url, json={})
             logger.error(r)
             if r.status_code == 200:
-                logger.info("Trigger sent to OP500 on port {} type={}", port, event_type)
+                logger.info(f"Trigger sent to OP500 on port {port} type={event_type}")
             else:
-                logger.warning("Trigger failed ({}): {}", r.status_code, r.text)
+                logger.warning(f"Trigger failed ({r.status_code}): {r.text}")
         except Exception as e:
-            logger.error("Trigger send error: {}", e)
+            logger.error(f"Trigger send error: {e}")
 

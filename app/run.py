@@ -101,14 +101,15 @@ def main():
             dets = [payload] if payload else []
 
             if payload:
-                # tek seferlik kısa async çağrı
-                asyncio.run(det.maybe_alert(payload))
+              
 
                
                 
                 # Trigger RTP streaming on detection
                 if stream.rtp_loopback_enabled and stream.rtp_port:
                     sr.trigger_rtp_stream()
+                  # tek seferlik kısa async çağrı
+                asyncio.run(det.maybe_alert(payload))    
 
             # Draw detection boxes for RTP output and HUD
             vis = hud_mod.draw_boxes(frame, dets) if dets else frame
