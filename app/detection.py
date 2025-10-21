@@ -61,7 +61,7 @@ class SmokeDetector:
         send_crop: bool = False,
         classes: Iterable[str] = ("fire", "smoke"),
         imgsz: int = 640,
-        iou: float = 0.60,
+        iou: float = 0.50,
         tta: bool = False,
         night_model_path: str = "",
     ):
@@ -112,7 +112,7 @@ class SmokeDetector:
         self.op500_rtp_port: Optional[int] = None
 
         # Internally we keep a low confidence threshold and apply the strict checks outside
-        self._min_conf_for_model = 0.03  # Dengeli threshold (false positive azaltmak için)
+        self._min_conf_for_model = 0.02  # Dengeli threshold (false positive azaltmak için)
 
         logger.info(
             "Loaded model {} (device={}, half={}, imgsz={}, iou={:.2f})",
@@ -248,7 +248,7 @@ class SmokeDetector:
                         base_url=self.op500_base_url,
                         port=int(self.op500_rtp_port),
                         event_type="TEST",
-                        delay_sec=10
+                        delay_sec=5
                     )
         except Exception as e:
             logger.warning("OP500 trigger error: {}", e)
