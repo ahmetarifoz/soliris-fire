@@ -145,6 +145,10 @@ class StreamReader:
         self._rtp_active = False  # Track if RTP is actively streaming
         self._rtp_last_frame_time = 0.0
         self._rtp_stream_duration = 1600.0  # Stream for 30 seconds after detection
+        self._rtp_reconnect_attempts = 0
+        self._rtp_max_reconnect_attempts = 5
+        self._rtp_reconnect_delay = 2.0  # Initial delay in seconds
+        self._rtp_last_reconnect_time = 0.0
         
         # OP500 integration
         self.op500_base_url = None  # Will be set from config
@@ -664,6 +668,7 @@ class StreamReader:
             
             self._rtp_active = True
             self._rtp_last_frame_time = time.time()
+            self._rtp_reconnect_attempts = 0  # Reset reconnect counter on success
             encoder = "h264_nvenc (GPU)" if use_nvenc else "libx264 (CPU)"
             logger.info("RTP sender started (detection-triggered): {} [encoder={}, payload_type={}, packetization_mode={}]", 
                        rtp_url, encoder, payload_type, packetization_mode)
@@ -702,8 +707,10 @@ class StreamReader:
         if not self._rtp_active or not self._rtp_proc:
             self._start_rtp_sender()
         
-        # Reset the timer
+        # Reset the timer and reconnect counter (successful detection = reset)
         self._rtp_last_frame_time = time.time()
+        if self._rtp_active and self._rtp_proc:
+            self._rtp_reconnect_attempts = 0  # Reset on successful trigger
     
     def _send_frame_to_rtp(self, frame):
         """Send a single frame to RTP output if streaming is active."""
@@ -723,10 +730,30 @@ class StreamReader:
             # Check if process is still alive
             if self._rtp_proc.poll() is not None:
                 rc = self._rtp_proc.returncode
-                logger.error("RTP sender died with code {}. Not restarting to avoid loop.", rc)
+                logger.warning("RTP sender died with code {}. Attempting reconnect...", rc)
                 self._rtp_active = False
                 self._rtp_proc = None
-                return
+                
+                # Attempt reconnect with exponential backoff
+                if self._rtp_reconnect_attempts < self._rtp_max_reconnect_attempts:
+                    current_time = time.time()
+                    # Calculate exponential backoff delay
+                    backoff_delay = self._rtp_reconnect_delay * (2 ** self._rtp_reconnect_attempts)
+                    
+                    # Check if enough time has passed since last reconnect attempt
+                    if current_time - self._rtp_last_reconnect_time >= backoff_delay:
+                        self._rtp_reconnect_attempts += 1
+                        self._rtp_last_reconnect_time = current_time
+                        logger.info("RTP reconnect attempt {}/{} (delay: {:.1f}s)", 
+                                   self._rtp_reconnect_attempts, 
+                                   self._rtp_max_reconnect_attempts,
+                                   backoff_delay)
+                        self._start_rtp_sender()
+                    return
+                else:
+                    logger.error("RTP sender max reconnect attempts ({}) reached. Giving up.", 
+                               self._rtp_max_reconnect_attempts)
+                    return
             
             # Validate frame
             if frame is None or frame.size == 0:
@@ -743,9 +770,25 @@ class StreamReader:
             self._rtp_proc.stdin.write(frame_bytes)
             self._rtp_proc.stdin.flush()
         except BrokenPipeError:
-            logger.error("RTP pipe broken, stopping sender")
+            logger.warning("RTP pipe broken, attempting reconnect...")
             self._rtp_proc = None
             self._rtp_active = False
+            
+            # Attempt reconnect
+            if self._rtp_reconnect_attempts < self._rtp_max_reconnect_attempts:
+                current_time = time.time()
+                backoff_delay = self._rtp_reconnect_delay * (2 ** self._rtp_reconnect_attempts)
+                
+                if current_time - self._rtp_last_reconnect_time >= backoff_delay:
+                    self._rtp_reconnect_attempts += 1
+                    self._rtp_last_reconnect_time = current_time
+                    logger.info("RTP reconnect attempt {}/{} after pipe break (delay: {:.1f}s)", 
+                               self._rtp_reconnect_attempts, 
+                               self._rtp_max_reconnect_attempts,
+                               backoff_delay)
+                    self._start_rtp_sender()
+            else:
+                logger.error("RTP sender max reconnect attempts reached after pipe break")
         except Exception as e:
             logger.error("Error sending frame to RTP: {}", e)
             self._rtp_active = False
