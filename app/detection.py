@@ -9,7 +9,6 @@ from loguru import logger
 from ultralytics import YOLO
 
 from .alert import send_webhook, send_op500_trigger
-import asyncio
 from .filters import min_area_ok
 from .fire_size_calculator import pixel_metrics
 from .smoothing import TemporalSmoother
@@ -246,29 +245,16 @@ class SmokeDetector:
     async def maybe_alert(self, payload: dict):
         # Always keep legacy webhook
         await send_webhook(self.webhook_url, payload, self.webhook_secret)
-        # Optional OP500 trigger - run as background task to avoid blocking
+        # Optional OP500 trigger
         try:
             if self.op500_enabled and self.op500_base_url and self.op500_rtp_port:
                 event_type = payload.get("label", "")
                 if event_type:
-                    # Create background task - doesn't block the main flow
-                    task = asyncio.create_task(
-                        send_op500_trigger(
-                            base_url=self.op500_base_url,
-                            port=int(self.op500_rtp_port),
-                            event_type="TEST",
-                            delay_sec=5
-                        )
+                    await send_op500_trigger(
+                        base_url=self.op500_base_url,
+                        port=int(self.op500_rtp_port),
+                        event_type="TEST",
+                        delay_sec=3
                     )
-                    # Add callback to log any exceptions in background task
-                    task.add_done_callback(self._log_task_exception)
-                    logger.debug("OP500 trigger scheduled as background task")
         except Exception as e:
             logger.warning("OP500 trigger error: {}", e)
-    
-    def _log_task_exception(self, task: asyncio.Task):
-        """Log exceptions from background tasks."""
-        try:
-            task.result()  # This will raise if task failed
-        except Exception as e:
-            logger.error("Background task failed: {}", e)

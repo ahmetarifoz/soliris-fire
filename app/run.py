@@ -15,8 +15,7 @@ import os
 os.environ["PATH"] = r"C:\ffmpeg\bin;" + os.environ.get("PATH", "")
 
 
-async def async_main():
-    """Async main function to properly handle background tasks."""
+def main():
     stream = cfg.streams[0]
     ingest = resolve_stream_ingest(cfg, stream)
    
@@ -120,8 +119,8 @@ async def async_main():
                 # Trigger RTP streaming on detection
                 if stream.rtp_loopback_enabled and stream.rtp_port:
                     sr.trigger_rtp_stream()
-                # Call async alert function - background tasks will work properly
-                await det.maybe_alert(payload)    
+                # tek seferlik kısa async çağrı
+                asyncio.run(det.maybe_alert(payload))    
 
             # Draw detection boxes for RTP output and HUD
             vis = hud_mod.draw_boxes(frame, dets) if dets else frame
@@ -154,11 +153,6 @@ async def async_main():
         except Exception:
             pass
         cv2.destroyAllWindows()
-
-
-def main():
-    """Entry point - run async main in event loop."""
-    asyncio.run(async_main())
 
 
 if __name__ == "__main__":
