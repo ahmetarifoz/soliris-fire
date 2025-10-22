@@ -19,7 +19,7 @@ ingest:
 
 detect:
   classes: ["fire", "smoke"]
-  conf: { fire: 0.01, smoke: 0.15 }  # Fire için artırıldı (false positive azaltmak için)
+  conf: { fire: 0.55, smoke: 0.15 }  # Fire için artırıldı (false positive azaltmak için)
   min_area: { fire: 30, smoke: 1000 }  # Daha büyük alan gerekli (statik kırmızı nesneleri filtrele)
   cooldown_seconds: { fire: 1200, smoke: 10 }
   temporal_window: 3  # Orta uzunlukta pencere
@@ -35,7 +35,7 @@ webhook:
 # OP500 tetikleyici ayarları (opsiyonel). Eski webhook sistemi aynen çalışmaya devam eder.
 op500:
   enabled: true                    # OP500 tetikleyicisi aktif
-  base_url: http://10.40.68.51:8884/api/v1/
+  base_url: http://10.40.240.80:8884/api/v1/
 
 streams:
   - camera_id: RTP-10160
