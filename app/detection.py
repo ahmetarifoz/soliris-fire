@@ -111,7 +111,7 @@ class SmokeDetector:
         self.op500_base_url: Optional[str] = None
         self.op500_rtp_port: Optional[int] = None
         # Detection control flag
-        self.detection_enabled: bool = False  # Default: disabled until API enables it
+        self.detection_enabled: bool = True  # Default: disabled until API enables it
 
         # Internally we keep a low confidence threshold and apply the strict checks outside
         self._min_conf_for_model = 0.02  # Dengeli threshold (false positive azaltmak için)
