@@ -1,6 +1,10 @@
-import hmac, hashlib, json, asyncio, httpx
-from loguru import logger
 import asyncio
+import hashlib
+import hmac
+import json
+
+import httpx
+from loguru import logger
 
 def _hmac_signature(secret: str, body: dict) -> str:
     msg = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
@@ -50,4 +54,9 @@ async def send_op500_trigger(base_url: str, port: int, event_type: str, delay_se
                 logger.warning(f"Trigger failed ({r.status_code}): {r.text}")
         except Exception as e:
             logger.error(f"Trigger send error: {e}")
+
+
+def send_op500_trigger_background(base_url: str, port: int, event_type: str, delay_sec: float = 0):
+    """Launch OP500 trigger as a background task (non-blocking)."""
+    asyncio.create_task(send_op500_trigger(base_url, port, event_type, delay_sec))
 

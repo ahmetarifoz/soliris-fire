@@ -1,12 +1,14 @@
 import asyncio
 import cv2
 import time
+import threading
 
 from .config import cfg, resolve_stream_ingest
 from .stream import StreamReader
 from .detection import SmokeDetector
 from . import hud as hud_mod
 from .filters import enhance_frame_fast, enhance_frame_quality
+from .api import start_api_server
 
 import os
 
@@ -62,6 +64,15 @@ def main():
         # Also configure StreamReader for OP500 sender registration
         sr.op500_enabled = True
         sr.op500_base_url = cfg.op500.base_url.unicode_string()
+
+    # Start API server in background thread
+    api_thread = threading.Thread(
+        target=start_api_server,
+        args=(det,),
+        kwargs={"host": "0.0.0.0", "port": 8000},
+        daemon=True
+    )
+    api_thread.start()
 
     # RTP sender will be started automatically on first detection (detection-triggered mode)
     frame_idx = 0
