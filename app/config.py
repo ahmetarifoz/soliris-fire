@@ -22,6 +22,7 @@ NumMap = Union[Num, Dict[str, Num]]
 class AppCfg(BaseModel):
     model_path: str
     night_model_path: str = ""
+    backup_model_path: str = ""  # Optional: Backup model for cross-check validation
     device: Literal["cuda", "cpu"] = "cuda"
     enable_hud: bool = False
     imgsz: int = 640  # Model inference size (640, 1280, etc.)
@@ -43,6 +44,17 @@ class DetectCfg(BaseModel):
 
     temporal_window: int = 8
     frame_skip: int = 2
+    
+    # Static filter settings
+    static_filter: Dict[str, Union[bool, float, int]] = {
+        'enabled': True,
+        'flow_threshold': 2.0,
+        'area_change_threshold': 0.08,
+        'iou_threshold': 0.85,
+        'flicker_window': 12,
+        'std_v_threshold': 0.08,
+        'std_s_threshold': 0.10,
+    }
 
     conf_map: Dict[str, float] = {}
     min_area_map: Dict[str, int] = {}
@@ -89,6 +101,7 @@ class WebhookCfg(BaseModel):
 class Op500Cfg(BaseModel):
     enabled: bool = False
     base_url: Optional[HttpUrl] = None
+    rtp_auto_close_seconds: int = 120  # RTP loopback otomatik kapanma süresi
 
 
 # ---------------- Ingest (FFmpeg/OpenCV) ----------------

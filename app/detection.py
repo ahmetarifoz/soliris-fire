@@ -13,6 +13,7 @@ from .filters import min_area_ok
 from .fire_size_calculator import pixel_metrics
 from .smoothing import TemporalSmoother
 from .night_mode_detector import NightModeDetector
+from .static_filter import StaticObjectFilter
 
 Number = Union[int, float]
 
@@ -61,9 +62,11 @@ class SmokeDetector:
         send_crop: bool = False,
         classes: Iterable[str] = ("fire", "smoke"),
         imgsz: int = 640,
-        iou: float = 0.50,
+        iou: float = 0.45,
         tta: bool = False,
         night_model_path: str = "",
+        backup_model_path: str = "",
+        static_filter_config: dict = None,
     ):
         self.device = device.lower()
         self.use_cuda = self.device == "cuda"
@@ -85,6 +88,15 @@ class SmokeDetector:
             self.night_model = YOLO(night_model_path)
             self.night_model.to("cuda" if self.use_cuda else "cpu")
             logger.info("Loaded night mode model: {}", night_model_path)
+        
+        # Load backup model if provided (for multi-model detection)
+        self.backup_model = None
+        self.backup_model_path = backup_model_path
+        if backup_model_path:
+            self.backup_model = YOLO(backup_model_path)
+            self.backup_model.to("cuda" if self.use_cuda else "cpu")
+            logger.info("Loaded backup model: {}", backup_model_path)
+            logger.info("Multi-model mode: 3 models will run, best confidence will be used")
 
         # Normalise class strings once so comparisons stay consistent
         self.classes = tuple(_norm(name) for name in classes)
@@ -110,11 +122,41 @@ class SmokeDetector:
         self.op500_enabled: bool = False
         self.op500_base_url: Optional[str] = None
         self.op500_rtp_port: Optional[int] = None
+        self.op500_rtp_auto_close_seconds: int = 120
+        # RTP loopback state tracking
+        self.rtp_loopback_active: bool = False
+        self.last_detection_time: float = 0.0  # Son detection zamanı
         # Detection control flag
         self.detection_enabled: bool = True  # Default: disabled until API enables it
 
         # Internally we keep a low confidence threshold and apply the strict checks outside
         self._min_conf_for_model = 0.02  # Dengeli threshold (false positive azaltmak için)
+
+        # Static object filter (statik kırmızı objeleri filtrele)
+        if static_filter_config is None:
+            static_filter_config = {
+                'enabled': True,
+                'flow_threshold': 2.0,
+                'area_change_threshold': 0.08,
+                'iou_threshold': 0.85,
+                'flicker_window': 12,
+                'std_v_threshold': 0.08,
+                'std_s_threshold': 0.10,
+            }
+        
+        self.static_filter_enabled = static_filter_config.get('enabled', True)
+        self.static_filter = StaticObjectFilter(
+            flow_threshold=static_filter_config.get('flow_threshold', 2.0),
+            area_change_threshold=static_filter_config.get('area_change_threshold', 0.08),
+            iou_threshold=static_filter_config.get('iou_threshold', 0.85),
+            flicker_window=static_filter_config.get('flicker_window', 12),
+            std_v_threshold=static_filter_config.get('std_v_threshold', 0.08),
+            std_s_threshold=static_filter_config.get('std_s_threshold', 0.10),
+        )
+        logger.info("Static filter: enabled={}, flow_th={:.1f}, std_v_th={:.2f}", 
+                   self.static_filter_enabled,
+                   static_filter_config.get('flow_threshold', 2.0),
+                   static_filter_config.get('std_v_threshold', 0.08))
 
         logger.info(
             "Loaded model {} (device={}, half={}, imgsz={}, iou={:.2f})",
@@ -124,6 +166,61 @@ class SmokeDetector:
             self.imgsz,
             self.iou,
         )
+    
+    def _start_rtp_loopback(self):
+        """RTP loopback başlat (OP500 sender API)."""
+        if not self.op500_enabled or not self.op500_base_url or not self.op500_rtp_port:
+            return
+        
+        if self.rtp_loopback_active:
+            return  # Zaten aktif
+        
+        try:
+            import requests
+            url = f"{self.op500_base_url}detectors/sender/{self.op500_rtp_port}"
+            response = requests.post(url, timeout=2)
+            if response.status_code in (200, 201):
+                self.rtp_loopback_active = True
+                logger.info("RTP loopback started: port={}", self.op500_rtp_port)
+            else:
+                logger.warning("RTP loopback start failed: status={}", response.status_code)
+        except Exception as e:
+            logger.error("RTP loopback start error: {}", e)
+    
+    def _stop_rtp_loopback(self):
+        """RTP loopback durdur (OP500 sender API DELETE)."""
+        if not self.op500_enabled or not self.op500_base_url or not self.op500_rtp_port:
+            return
+        
+        if not self.rtp_loopback_active:
+            return  # Zaten kapalı
+        
+        try:
+            import requests
+            url = f"{self.op500_base_url}detectors/sender/{self.op500_rtp_port}"
+            response = requests.delete(url, timeout=2)
+            if response.status_code in (200, 204):
+                self.rtp_loopback_active = False
+                logger.info("RTP loopback stopped: port={}", self.op500_rtp_port)
+            else:
+                logger.warning("RTP loopback stop failed: status={}", response.status_code)
+        except Exception as e:
+            logger.error("RTP loopback stop error: {}", e)
+    
+    def _check_rtp_auto_close(self):
+        """RTP loopback otomatik kapanma kontrolü."""
+        if not self.rtp_loopback_active:
+            return
+        
+        # Son detection'dan beri geçen süre
+        elapsed = time.time() - self.last_detection_time
+        
+        if elapsed > self.op500_rtp_auto_close_seconds:
+            logger.info(
+                "RTP loopback auto-close: no detection for {:.0f}s (threshold={}s)",
+                elapsed, self.op500_rtp_auto_close_seconds
+            )
+            self._stop_rtp_loopback()
       
     def _prepare_payload(self, frame, label: str, conf: float, xyxy):
         x1, y1, x2, y2 = map(float, xyxy)
@@ -174,6 +271,12 @@ class SmokeDetector:
         if not self.detection_enabled:
             return None
         
+        # RTP loopback otomatik kapanma kontrolü
+        self._check_rtp_auto_close()
+        
+        # Update static filter (optical flow için)
+        self.static_filter.update_frame(frame)
+        
         # 1) Gece modu sinyali ve model sırası
         is_night = (self.night_model is not None) and self.nightdet.update(frame)
         pri, sec = (self.night_model, self.model) if is_night else (self.model, self.night_model)
@@ -215,6 +318,17 @@ class SmokeDetector:
                 if not min_area_ok(xyxy, int(self.min_area_map[label])):
                     continue
 
+                # Static object filter (sadece fire için ve enabled ise)
+                if label == "fire" and self.static_filter_enabled:
+                    is_static, static_scores = self.static_filter.is_static_object(frame, xyxy, label)
+                    if is_static:
+                        logger.info(
+                            "Static fire object filtered: flow={:.2f}, std_v={:.3f}, std_s={:.3f}, iou={:.2f}",
+                            static_scores['flow'], static_scores['std_v'], 
+                            static_scores['std_s'], static_scores['iou']
+                        )
+                        continue  # Statik obje, bastır
+
                 # Check cooldown BEFORE temporal update
                 now = time.time()
                 if now - self.last_alert[label] < float(self.cooldown_map[label]):
@@ -224,19 +338,66 @@ class SmokeDetector:
 
                 if self.temporal[label].update(label, True):
                     seen_true[label] = True
+                    
+                    # RTP loopback başlat (ilk detection'da)
+                    self._start_rtp_loopback()
+                    self.last_detection_time = now
+                    
                     payload = self._prepare_payload(frame, label, conf, xyxy)
                     self.last_alert[label] = now
                     logger.debug("Alert prepared for {} (conf={:.3f}) via {}", label, conf, "night" if m is self.night_model else "day")
                     return payload
                 else:
                     seen_true[label] = True
+                    # Detection var ama temporal threshold geçmedi, yine de RTP'yi canlı tut
+                    self.last_detection_time = now
 
             for cls in self.classes:
                 if not seen_true[cls]:
                     self.temporal[cls].update(cls, False)
             return None
 
-        # 2) Önce birincil, sonra ikincil
+        # 2) Multi-model mode: Run all models and log results
+        if self.backup_model is not None:
+            models_to_check = [self.model, self.night_model, self.backup_model]
+            models_to_check = [m for m in models_to_check if m is not None]
+            
+            # Model names for logging
+            model_names = []
+            for m in models_to_check:
+                if m is self.model:
+                    model_names.append("day")
+                elif m is self.night_model:
+                    model_names.append("night")
+                elif m is self.backup_model:
+                    model_names.append("backup")
+                else:
+                    model_names.append("unknown")
+            
+            # Collect detections from all models
+            all_payloads = []
+            detection_details = []
+            for i, m in enumerate(models_to_check):
+                p = run_model(m)
+                if p is not None:
+                    all_payloads.append(p)
+                    detection_details.append(f"{model_names[i]}={p.get('confidence', 0):.3f}")
+                else:
+                    detection_details.append(f"{model_names[i]}=NO")
+            
+            # Log all model results
+            if len(all_payloads) > 0:
+                logger.info("Multi-model results: [{}]", " | ".join(detection_details))
+                # Return the detection with highest confidence
+                best_payload = max(all_payloads, key=lambda x: x.get('confidence', 0))
+                logger.info("Using best detection: {} (conf={:.3f})", 
+                           best_payload.get('label'), best_payload.get('confidence', 0))
+                return best_payload
+            else:
+                # No detection from any model
+                return None
+        
+        # 3) Normal mode: Önce birincil, sonra ikincil
         payload = run_model(pri)
         if payload is not None:
             return payload

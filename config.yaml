@@ -1,10 +1,11 @@
 app:
-  model_path: ./models/best.pt
+  model_path: ./models/best-old.pt
   night_model_path: ./models/best-night.pt
+  backup_model_path: ./models/best.pt  # 3. model - varsa 3 model çalışır
   device: cuda
   enable_hud: true
-  imgsz: 960  # Model inference size (daha büyük = daha iyi detay, daha yavaş)
-  enhance_quality: full  # off | fast | full - Görüntü iyileştirme (fast önerilir)
+  imgsz: 1280  # Model inference size (uzaktaki detaylar için artırıldı)
+  enhance_quality: "off"  # off | fast | full - Görüntü iyileştirme (fast önerilir)
 
 ingest:
   backend: ffmpeg            # ffmpeg | opencv
@@ -12,26 +13,35 @@ ingest:
     hw: cuda 
     bin_path: "C:/ffmpeg/bin/ffmpeg.exe"               # cuda | null (CPU)
     loglevel: warning        # ffmpeg log seviyesi
-    width: 1280       # çıkış frame boyutu
-    height: 720
+    width: 1920       # çıkış frame boyutu
+    height: 1080
     queue_size: 5            # bounded queue, dolarsa en eskisini at
     reconnect_seconds: 2.0   # kopunca yeniden bağlanma aralığı
 
 detect:
   classes: ["fire", "smoke"]
-  conf: { fire: 0.60, smoke: 0.35 }  # Fire için artırıldı (false positive azaltmak için)
-  min_area: { fire: 30, smoke: 1000 }  # Daha büyük alan gerekli (statik kırmızı nesneleri filtrele)
-  cooldown_seconds: { fire: 1200, smoke: 1200 }
-  temporal_window: 7  # Orta uzunlukta pencere
-  temporal_min_hits: { fire: 6, smoke: 3 }  # 3 frame üst üste görmeli (hareket/parıldama kontrolü)
-  frame_skip: 10  # Her 2. frame'i kontrol et
+  conf: { fire: 0.40, smoke: 0.85 }  # Fire için düşürüldü (uzaktaki küçük ateşler için)
+  min_area: { fire: 50, smoke: 1000 }  # Küçük ateşler için düşürüldü (uzaklık)
+  cooldown_seconds: { fire: 4, smoke: 1200 }
+  temporal_window: 5  # Orta uzunlukta pencere
+  temporal_min_hits: { fire: 3, smoke: 3 }  # Uzaktaki ateşler için gevşetildi (3/5 frame)
+  frame_skip: 1  # Her frame kontrol et (uzaktaki ateşler için)
   size_pct_small: 0.002
   size_pct_medium: 0.010
+  # Static object filter (statik kırmızı objeleri filtrele - tabelalar, lambalar, sandalyeler)
+  static_filter:
+    enabled: true              # Static filter aktif/pasif
+    flow_threshold: 0.5        # Optical flow eşiği (px/frame) - ARTTIRILDI
+    area_change_threshold: 0.02  # Alan değişim eşiği (8%) - ARTTIRILDI
+    iou_threshold: 0.95       # IoU eşiği (>0.85 = statik) - DÜŞÜRÜLDÜ
+    flicker_window: 10         # Flicker için frame sayısı
+    std_v_threshold: 0.02      # V kanalı std eşiği - ARTTIRILDI
+    std_s_threshold: 0.02      # S kanalı std eşiği - ARTTIRILDI
 
 
 hud:
-  fire_persistence_seconds: 30.0  # Fire kareleri 30 saniye ekranda kalır
-  alert_persistence_seconds: 30.0  # Alarm banner'ı 30 saniye kalır
+  fire_persistence_seconds: 5.0  # Fire kareleri 30 saniye ekranda kalır
+  alert_persistence_seconds: 5.0  # Alarm banner'ı 30 saniye kalır
 
 
 webhook:
@@ -40,21 +50,22 @@ webhook:
 
 # OP500 tetikleyici ayarları (opsiyonel). Eski webhook sistemi aynen çalışmaya devam eder.
 op500:
-  enabled: true                    # OP500 tetikleyicisi aktif
+  enabled: false                    # OP500 tetikleyicisi aktif
   base_url: http://10.40.240.80:8884/api/v1/
+  rtp_auto_close_seconds: 120       # RTP loopback otomatik kapanma süresi (detection yoksa)
 
 streams:
   - camera_id: RTP-10160
     source: ./streams/cam1.sdp
     # source: "./fire-test.mp4"
     backend: ffmpeg          # RTP/SDP dinleme için FFmpeg
-    width: 1280   
-    height: 720
+    width: 1920   
+    height: 1080
     ffmpeg_hw: cuda       # inherit | cuda | null
     reconnect_seconds: inherit
     queue_size: inherit
     rtp_port: 10160            # Bu kameranın RTP portu (OP500 endpoint için kullanılır)
-    rtp_loopback_enabled: true  # true = RTP'den gelen frame'leri geri RTP'ye gönder
+    rtp_loopback_enabled: false  # true = RTP'den gelen frame'leri geri RTP'ye gönder
   # - camera_id: webcam
   #   source: webcam:0
   #   backend: opencv

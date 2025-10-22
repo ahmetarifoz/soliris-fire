@@ -53,6 +53,8 @@ def main():
         classes=cfg.detect.classes,
         imgsz=cfg.app.imgsz,
         night_model_path=cfg.app.night_model_path,
+        backup_model_path=cfg.app.backup_model_path,
+        static_filter_config=cfg.detect.static_filter,
     )
 
     # OP500 wiring from config
@@ -60,6 +62,7 @@ def main():
         det.op500_enabled = True
         det.op500_base_url = cfg.op500.base_url.unicode_string()
         det.op500_rtp_port = stream.rtp_port
+        det.op500_rtp_auto_close_seconds = cfg.op500.rtp_auto_close_seconds
         
         # Also configure StreamReader for OP500 sender registration
         sr.op500_enabled = True

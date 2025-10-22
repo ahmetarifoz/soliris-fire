@@ -82,6 +82,35 @@ async def reset_cooldown():
     }
 
 
+@app.get("/detectors")
+async def get_detectors():
+    """Get list of active RTP loopback senders."""
+    if detector is None:
+        raise HTTPException(status_code=503, detail="Detector not initialized")
+    
+    import time
+    
+    # RTP loopback durumu
+    senders = []
+    if detector.op500_enabled and detector.rtp_loopback_active:
+        elapsed = time.time() - detector.last_detection_time if detector.last_detection_time > 0 else 0
+        time_until_close = max(0, detector.op500_rtp_auto_close_seconds - elapsed)
+        
+        senders.append({
+            "port": detector.op500_rtp_port,
+            "camera_id": detector.camera_id,
+            "active": True,
+            "last_detection_seconds_ago": round(elapsed, 1),
+            "auto_close_in_seconds": round(time_until_close, 1),
+            "auto_close_threshold": detector.op500_rtp_auto_close_seconds
+        })
+    
+    return {
+        "active_senders": senders,
+        "count": len(senders)
+    }
+
+
 def start_api_server(detector_instance, host: str = "0.0.0.0", port: int = 8000):
     """Start the API server in a separate thread."""
     global detector
