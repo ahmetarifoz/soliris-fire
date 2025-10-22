@@ -25,6 +25,12 @@ class AppCfg(BaseModel):
     device: Literal["cuda", "cpu"] = "cuda"
     enable_hud: bool = False
     imgsz: int = 640  # Model inference size (640, 1280, etc.)
+    enhance_quality: Literal["off", "fast", "full"] = "off"
+
+
+class HudCfg(BaseModel):
+    fire_persistence_seconds: float = 30.0  # How long fire boxes stay visible after detection
+    alert_persistence_seconds: float = 30.0  # How long alert banner stays after last fire
 
 
 class DetectCfg(BaseModel):
@@ -143,6 +149,7 @@ class Cfg(BaseModel):
     detect: DetectCfg
     webhook: WebhookCfg
     op500: Optional[Op500Cfg] = None
+    hud: HudCfg = HudCfg()
     streams: List[StreamCfg]
 
 

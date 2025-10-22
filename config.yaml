@@ -28,6 +28,12 @@ detect:
   size_pct_small: 0.002
   size_pct_medium: 0.010
 
+
+hud:
+  fire_persistence_seconds: 30.0  # Fire kareleri 30 saniye ekranda kalır
+  alert_persistence_seconds: 30.0  # Alarm banner'ı 30 saniye kalır
+
+
 webhook:
   url: http://localhost:8005/alert
   hmac_secret: change-me

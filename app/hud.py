@@ -2,6 +2,8 @@ import cv2
 import time
 from typing import Dict, List, Tuple
 
+from .config import cfg
+
 # Simple BGR colour palette
 DEFAULT_COLORS = {
     "fire": (0, 0, 255),     # RED for fire (BGR)
@@ -21,8 +23,6 @@ _alert_state = {
 
 # Fire detection persistence (keep boxes visible for N seconds after detection)
 _fire_detections = {}  # {detection_id: {"bbox": [...], "conf": 0.xx, "last_seen": timestamp}}
-_fire_persistence_duration = 5.0  # seconds
-_alert_persistence_duration = 5.0  # Alert banner stays for 5 seconds after last fire
 
 
 def _thickness_for(frame_shape: Tuple[int, int, int]) -> Tuple[int, float]:
@@ -95,7 +95,7 @@ def draw_boxes(
     # Remove old detections (older than persistence duration)
     expired_ids = []
     for det_id, det_data in _fire_detections.items():
-        if current_time - det_data["last_seen"] > _fire_persistence_duration:
+        if current_time - det_data["last_seen"] > cfg.hud.fire_persistence_seconds:
             expired_ids.append(det_id)
     for det_id in expired_ids:
         del _fire_detections[det_id]
@@ -173,7 +173,7 @@ def draw_boxes(
         time_since_seen = current_time - det_data["last_seen"]
         if time_since_seen > 0:
             # Fade from 1.0 to 0.3 over persistence duration
-            alpha = max(0.3, 1.0 - (time_since_seen / _fire_persistence_duration) * 0.7)
+            alpha = max(0.3, 1.0 - (time_since_seen / cfg.hud.fire_persistence_seconds) * 0.7)
             
             x1, y1, x2, y2 = map(int, det_data["bbox"])
             x1, y1, x2, y2 = _clip_box(x1, y1, x2, y2, width, height)
@@ -226,7 +226,7 @@ def draw_boxes(
     # Keep banner visible for N seconds after last fire detection
     time_since_last_fire = current_time - _alert_state["last_fire_time"]
     
-    if has_fire or len(_fire_detections) > 0 or time_since_last_fire < _alert_persistence_duration:
+    if has_fire or len(_fire_detections) > 0 or time_since_last_fire < cfg.hud.alert_persistence_seconds:
         _alert_state["active"] = True
         draw_fire_alert(frame)
     else:
