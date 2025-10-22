@@ -252,7 +252,7 @@ class SmokeDetector:
                 event_type = payload.get("label", "")
                 if event_type:
                     # Create background task - doesn't block the main flow
-                    asyncio.create_task(
+                    task = asyncio.create_task(
                         send_op500_trigger(
                             base_url=self.op500_base_url,
                             port=int(self.op500_rtp_port),
@@ -260,6 +260,15 @@ class SmokeDetector:
                             delay_sec=5
                         )
                     )
+                    # Add callback to log any exceptions in background task
+                    task.add_done_callback(self._log_task_exception)
                     logger.debug("OP500 trigger scheduled as background task")
         except Exception as e:
             logger.warning("OP500 trigger error: {}", e)
+    
+    def _log_task_exception(self, task: asyncio.Task):
+        """Log exceptions from background tasks."""
+        try:
+            task.result()  # This will raise if task failed
+        except Exception as e:
+            logger.error("Background task failed: {}", e)
