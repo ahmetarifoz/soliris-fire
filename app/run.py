@@ -123,7 +123,8 @@ def main():
                 asyncio.run(det.maybe_alert(payload))    
 
             # Draw detection boxes for RTP output and HUD
-            vis = hud_mod.draw_boxes(frame, dets) if dets else frame
+            # Always call draw_boxes to show persistent fire detections
+            vis = hud_mod.draw_boxes(frame, dets)
             
             # Send frame with detections to RTP if streaming is active
             if stream.rtp_loopback_enabled and stream.rtp_port:

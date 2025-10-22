@@ -63,12 +63,14 @@ def draw_boxes(
 ):
     """Annotate detections on top of the BGR frame."""
 
-    if not dets:
-        return frame
-
+    # Don't return early - we need to draw persistent fire detections even if dets is empty
     height, width = frame.shape[:2]
     thickness, font_scale = _thickness_for(frame.shape)
     colors = class_colors or DEFAULT_COLORS
+    
+    # Ensure dets is a list (not None)
+    if dets is None:
+        dets = []
     
     current_time = time.time()
     
@@ -81,16 +83,32 @@ def draw_boxes(
         _alert_state["last_fire_time"] = current_time  # Update last fire time
     
     # Update fire detections with persistence
+    # Use bbox center as ID to track same fire across frames
     active_fire_ids = set()
-    for idx, det in enumerate(dets):
+    for det in dets:
         if det.get("label") == "fire":
-            det_id = f"fire_{idx}"
+            bbox = det["bbox"]
+            # Create ID from bbox center (rounded to nearest 100 pixels for stability)
+            # Larger grid = more tolerance for position changes
+            cx = int((bbox[0] + bbox[2]) / 2 / 100) * 100
+            cy = int((bbox[1] + bbox[3]) / 2 / 100) * 100
+            det_id = f"fire_{cx}_{cy}"
             active_fire_ids.add(det_id)
-            _fire_detections[det_id] = {
-                "bbox": det["bbox"],
-                "conf": det.get("confidence", 0.0),
-                "last_seen": current_time
-            }
+            
+            # Update or create detection
+            if det_id in _fire_detections:
+                # Keep original bbox, only update time and conf
+                # This ensures persistent fire stays at the original detection location
+                _fire_detections[det_id]["conf"] = max(_fire_detections[det_id]["conf"], det.get("confidence", 0.0))
+                _fire_detections[det_id]["last_seen"] = current_time
+            else:
+                # Create new detection - save the FIRST bbox
+                _fire_detections[det_id] = {
+                    "bbox": det["bbox"],  # First detection bbox - will be kept
+                    "conf": det.get("confidence", 0.0),
+                    "last_seen": current_time,
+                    "first_seen": current_time
+                }
     
     # Remove old detections (older than persistence duration)
     expired_ids = []
@@ -99,6 +117,19 @@ def draw_boxes(
             expired_ids.append(det_id)
     for det_id in expired_ids:
         del _fire_detections[det_id]
+    
+    # Debug: Log persistence status (less verbose - only when state changes)
+    global _last_persistence_count
+    if not hasattr(draw_boxes, '_last_persistence_count'):
+        draw_boxes._last_persistence_count = 0
+    
+    if len(_fire_detections) != draw_boxes._last_persistence_count:
+        from loguru import logger
+        logger.info(f"Fire persistence: {len(_fire_detections)} detections tracked, {len(active_fire_ids)} active")
+        for det_id, det_data in _fire_detections.items():
+            bbox = det_data['bbox']
+            logger.debug(f"  {det_id}: bbox={[int(x) for x in bbox]}, conf={det_data['conf']:.3f}, age={current_time - det_data['last_seen']:.1f}s")
+        draw_boxes._last_persistence_count = len(_fire_detections)
 
     # Draw all detections (current + persistent)
     for det in dets:
@@ -165,8 +196,8 @@ def draw_boxes(
     
     # Draw persistent fire detections (fading out)
     for det_id, det_data in _fire_detections.items():
-        # Skip if this detection is already drawn in current frame
-        if det_id.startswith("fire_") and int(det_id.split("_")[1]) < len(dets):
+        # Skip if this detection is in current active detections
+        if det_id in active_fire_ids:
             continue
         
         # Calculate fade alpha based on time since last seen
@@ -198,8 +229,9 @@ def draw_boxes(
             cv2.line(frame, (x2, y2), (x2 - corner_len, y2), color, box_thickness)
             cv2.line(frame, (x2, y2), (x2, y2 - corner_len), color, box_thickness)
             
-            # Faded label
-            text = f"FIRE:{conf:.2f} (FADING)"
+            # Faded label with remaining time
+            remaining_time = int(cfg.hud.fire_persistence_seconds - time_since_seen)
+            text = f"FIRE:{conf:.2f} ({remaining_time}s)"
             label_font_scale = font_scale * 1.3
             (text_w, text_h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, label_font_scale, thickness)
             pad = 6
