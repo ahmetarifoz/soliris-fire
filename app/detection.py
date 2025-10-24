@@ -172,10 +172,11 @@ class SmokeDetector:
         # NOT: OP500 sender/add registration StreamReader._start_rtp_sender() içinde yapılır
         # Burada sadece RTP streaming'i aktif hale getiriyoruz
         if self.rtp_loopback_active:
+            logger.debug("     RTP loopback already active, skipping")
             return  # Zaten aktif
         
         self.rtp_loopback_active = True
-        logger.debug("RTP loopback marked as active (StreamReader will handle sender/add)")
+        logger.info("     ✓ RTP loopback activated (StreamReader will handle sender/add)")
     
     def _stop_rtp_loopback(self):
         """RTP loopback durdur (OP500 sender API DELETE)."""
@@ -188,14 +189,15 @@ class SmokeDetector:
         try:
             import requests
             url = f"{self.op500_base_url}detectors/sender/{self.op500_rtp_port}"
+            logger.info("🛑 Stopping RTP loopback: DELETE {}", url)
             response = requests.delete(url, timeout=2)
             if response.status_code in (200, 204):
                 self.rtp_loopback_active = False
-                logger.info("RTP loopback stopped: port={}", self.op500_rtp_port)
+                logger.info("   ✓ RTP loopback stopped successfully (port={})", self.op500_rtp_port)
             else:
-                logger.warning("RTP loopback stop failed: status={}", response.status_code)
+                logger.warning("   ✗ RTP loopback stop failed: status={}", response.status_code)
         except Exception as e:
-            logger.error("RTP loopback stop error: {}", e)
+            logger.error("   ✗ RTP loopback stop error: {}", e)
     
     def _check_rtp_auto_close(self):
         """RTP loopback otomatik kapanma kontrolü."""
@@ -207,7 +209,7 @@ class SmokeDetector:
         
         if elapsed > self.op500_rtp_auto_close_seconds:
             logger.info(
-                "RTP loopback auto-close: no detection for {:.0f}s (threshold={}s)",
+                "⏱️  RTP auto-close triggered: no detection for {:.0f}s (threshold={}s)",
                 elapsed, self.op500_rtp_auto_close_seconds
             )
             self._stop_rtp_loopback()
@@ -271,8 +273,13 @@ class SmokeDetector:
         is_night = (self.night_model is not None) and self.nightdet.update(frame)
         pri, sec = (self.night_model, self.model) if is_night else (self.model, self.night_model)
 
-        if is_night:
-            logger.debug("Night mode detected, prioritizing night model")
+        # Night mode log (sadece mod değiştiğinde)
+        if is_night and not getattr(self, '_night_mode_logged', False):
+            logger.info("🌙 Night mode activated, using night model")
+            self._night_mode_logged = True
+        elif not is_night and getattr(self, '_night_mode_logged', False):
+            logger.info("☀️ Day mode activated, using day model")
+            self._night_mode_logged = False
 
         def run_model(m) -> Optional[dict]:
             if m is None:
@@ -329,18 +336,27 @@ class SmokeDetector:
                 if self.temporal[label].update(label, True):
                     seen_true[label] = True
                     
+                    logger.info("🔥 Detection CONFIRMED: {} (conf={:.3f}, model={})", 
+                               label, conf, "night" if m is self.night_model else "day")
+                    
                     # RTP loopback başlat (ilk detection'da)
+                    logger.info("  ├─ Step 1: Starting RTP loopback...")
                     self._start_rtp_loopback()
                     self.last_detection_time = now
                     
+                    logger.info("  ├─ Step 2: Preparing alert payload...")
                     payload = self._prepare_payload(frame, label, conf, xyxy)
                     self.last_alert[label] = now
-                    logger.debug("Alert prepared for {} (conf={:.3f}) via {}", label, conf, "night" if m is self.night_model else "day")
+                    
+                    logger.info("  └─ Step 3: Alert ready to send (cooldown={}s)", 
+                               self.cooldown_map[label])
                     return payload
                 else:
                     seen_true[label] = True
                     # Detection var ama temporal threshold geçmedi, yine de RTP'yi canlı tut
                     self.last_detection_time = now
+                    logger.debug("Detection seen but temporal threshold not met ({}/{})", 
+                                self.temporal[label].count, self.temporal[label].min_hits)
 
             for cls in self.classes:
                 if not seen_true[cls]:
