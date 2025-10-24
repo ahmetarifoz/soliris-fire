@@ -169,15 +169,39 @@ class SmokeDetector:
         )
     
     def _start_rtp_loopback(self):
-        """RTP loopback başlat - StreamReader'a trigger gönder."""
-        # NOT: OP500 sender/add registration StreamReader._start_rtp_sender() içinde yapılır
-        # Burada sadece RTP streaming'i aktif hale getiriyoruz
+        """RTP loopback başlat - Önce RTP stream, sonra /add endpoint."""
         if self.rtp_loopback_active:
             logger.debug("     RTP loopback already active, skipping")
             return  # Zaten aktif
         
-        self.rtp_loopback_active = True
-        logger.info("     ✓ RTP loopback activated (StreamReader will handle sender/add)")
+        if not self.op500_enabled or not self.op500_base_url or not self.op500_rtp_port:
+            logger.warning("     ✗ OP500 not configured, skipping RTP loopback")
+            return
+        
+        try:
+            import requests
+            
+            # Step 1: RTP stream başlat (flag set et - StreamReader bunu okuyacak)
+            self.rtp_loopback_active = True
+            logger.info("     ✓ Step 1: RTP stream activated (port={})", self.op500_rtp_port)
+            
+            # Step 2: OP500 /add endpoint'ine istek at
+            add_url = f"{self.op500_base_url}detectors/add"
+            add_payload = {
+                "port": int(self.op500_rtp_port),
+                "type": "RTP"
+            }
+            logger.info("     → Step 2: Sending POST {} with payload={}", add_url, add_payload)
+            response = requests.post(add_url, json=add_payload, timeout=3)
+            
+            if response.status_code in (200, 201):
+                logger.info("     ✓ OP500 /add successful (status={})", response.status_code)
+            else:
+                logger.warning("     ✗ OP500 /add failed: status={}, response={}", 
+                             response.status_code, response.text[:200])
+        except Exception as e:
+            logger.error("     ✗ RTP loopback start error: {}", e)
+            self.rtp_loopback_active = False  # Hata durumunda geri al
     
     def _stop_rtp_loopback(self):
         """RTP loopback durdur (OP500 sender API DELETE)."""
