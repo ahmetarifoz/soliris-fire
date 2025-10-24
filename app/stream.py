@@ -146,7 +146,7 @@ class StreamReader:
         self._rtp_last_frame_time = 0.0
         self._rtp_stream_duration = 1600.0  # Stream for 30 seconds after detection
         self._rtp_reconnect_attempts = 0
-        self._rtp_max_reconnect_attempts = 5
+        self._rtp_max_reconnect_attempts = 20
         self._rtp_reconnect_delay = 2.0  # Initial delay in seconds
         self._rtp_last_reconnect_time = 0.0
         

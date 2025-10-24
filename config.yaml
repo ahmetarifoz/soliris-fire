@@ -4,7 +4,7 @@ app:
   backup_model_path: ./models/best.pt  # 3. model - varsa 3 model çalışır
   device: cuda
   enable_hud: true
-  imgsz: 1280  # Model inference size (uzaktaki detaylar için artırıldı)
+  imgsz: 832  # Model inference size (uzaktaki detaylar için artırıldı)
   enhance_quality: "off"  # off | fast | full - Görüntü iyileştirme (fast önerilir)
 
 ingest:
@@ -21,16 +21,16 @@ ingest:
 detect:
   classes: ["fire", "smoke"]
   conf: { fire: 0.40, smoke: 0.85 }  # Fire için düşürüldü (uzaktaki küçük ateşler için)
-  min_area: { fire: 50, smoke: 1000 }  # Küçük ateşler için düşürüldü (uzaklık)
-  cooldown_seconds: { fire: 4, smoke: 1200 }
-  temporal_window: 5  # Orta uzunlukta pencere
-  temporal_min_hits: { fire: 3, smoke: 3 }  # Uzaktaki ateşler için gevşetildi (3/5 frame)
+  min_area: { fire: 150, smoke: 1000 }  # Küçük ateşler için düşürüldü (uzaklık)
+  cooldown_seconds: { fire: 60, smoke: 1200 }
+  temporal_window: 8  # Orta uzunlukta pencere
+  temporal_min_hits: { fire: 6, smoke: 3 }  # Uzaktaki ateşler için gevşetildi (3/5 frame)
   frame_skip: 1  # Her frame kontrol et (uzaktaki ateşler için)
   size_pct_small: 0.002
   size_pct_medium: 0.010
   # Static object filter (statik kırmızı objeleri filtrele - tabelalar, lambalar, sandalyeler)
   static_filter:
-    enabled: true              # Static filter aktif/pasif
+    enabled: false              # Static filter aktif/pasif
     flow_threshold: 0.5        # Optical flow eşiği (px/frame) - ARTTIRILDI
     area_change_threshold: 0.02  # Alan değişim eşiği (8%) - ARTTIRILDI
     iou_threshold: 0.95       # IoU eşiği (>0.85 = statik) - DÜŞÜRÜLDÜ
@@ -40,8 +40,8 @@ detect:
 
 
 hud:
-  fire_persistence_seconds: 5.0  # Fire kareleri 30 saniye ekranda kalır
-  alert_persistence_seconds: 5.0  # Alarm banner'ı 30 saniye kalır
+  fire_persistence_seconds: 80.0  # Fire kareleri 30 saniye ekranda kalır
+  alert_persistence_seconds: 80.0  # Alarm banner'ı 30 saniye kalır
 
 
 webhook:
@@ -50,7 +50,7 @@ webhook:
 
 # OP500 tetikleyici ayarları (opsiyonel). Eski webhook sistemi aynen çalışmaya devam eder.
 op500:
-  enabled: false                    # OP500 tetikleyicisi aktif
+  enabled: true                    # OP500 tetikleyicisi aktif
   base_url: http://10.40.240.80:8884/api/v1/
   rtp_auto_close_seconds: 120       # RTP loopback otomatik kapanma süresi (detection yoksa)
 
@@ -65,7 +65,7 @@ streams:
     reconnect_seconds: inherit
     queue_size: inherit
     rtp_port: 10160            # Bu kameranın RTP portu (OP500 endpoint için kullanılır)
-    rtp_loopback_enabled: false  # true = RTP'den gelen frame'leri geri RTP'ye gönder
+    rtp_loopback_enabled: true  # true = RTP'den gelen frame'leri geri RTP'ye gönder
   # - camera_id: webcam
   #   source: webcam:0
   #   backend: opencv
