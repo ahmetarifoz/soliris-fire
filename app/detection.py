@@ -363,6 +363,9 @@ class SmokeDetector:
                     logger.info("🔥 Detection CONFIRMED: {} (conf={:.3f}, model={})", 
                                label, conf, "night" if m is self.night_model else "day")
                     
+                    # İlk detection mı kontrol et (RTP henüz aktif değilse)
+                    is_first_detection = not self.rtp_loopback_active
+                    
                     # RTP loopback başlat (ilk detection'da)
                     logger.info("  ├─ Step 1: Starting RTP loopback...")
                     self._start_rtp_loopback()
@@ -370,6 +373,7 @@ class SmokeDetector:
                     
                     logger.info("  ├─ Step 2: Preparing alert payload...")
                     payload = self._prepare_payload(frame, label, conf, xyxy)
+                    payload['_trigger_op500'] = is_first_detection  # Flag for maybe_alert
                     self.last_alert[label] = now
                     
                     logger.info("  └─ Step 3: Alert ready to send (cooldown={}s)", 
@@ -437,12 +441,13 @@ class SmokeDetector:
     async def maybe_alert(self, payload: dict):
         # Always keep legacy webhook
         await send_webhook(self.webhook_url, payload, self.webhook_secret)
-        # Optional OP500 trigger (only if RTP is NOT active)
+        # Optional OP500 trigger (only on first detection)
         try:
             if self.op500_enabled and self.op500_base_url and self.op500_rtp_port:
-                # Skip trigger if RTP loopback is active
-                if self.rtp_loopback_active:
-                    logger.debug("RTP loopback active, skipping OP500 trigger")
+                # Only trigger on first detection (before RTP was active)
+                should_trigger = payload.pop('_trigger_op500', False)
+                if not should_trigger:
+                    logger.debug("Not first detection, skipping OP500 trigger")
                     return
                 
                 event_type = payload.get("label", "")
