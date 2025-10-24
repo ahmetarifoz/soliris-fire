@@ -129,6 +129,8 @@ class SmokeDetector:
         self.last_detection_time: float = 0.0  # Son detection zamanı
         # Detection control flag
         self.detection_enabled: bool = True  # Default: disabled until API enables it
+        # StreamReader reference (will be set externally)
+        self.stream_reader = None
 
         # Internally we keep a low confidence threshold and apply the strict checks outside
         self._min_conf_for_model = 0.02  # Dengeli threshold (false positive azaltmak için)
@@ -169,36 +171,33 @@ class SmokeDetector:
         )
     
     def _start_rtp_loopback(self):
-        """RTP loopback başlat - Önce RTP stream, sonra /add endpoint."""
-        if self.rtp_loopback_active:
+        """RTP loopback başlat - RTP sender register (sender/add ile hem sender hem detector kaydı)."""
+        # StreamReader'ın RTP durumunu kontrol et (asıl kaynak)
+        if self.stream_reader and self.stream_reader._rtp_active:
             logger.debug("     RTP loopback already active, skipping")
+            self.rtp_loopback_active = True  # Sync flag
             return  # Zaten aktif
         
         if not self.op500_enabled or not self.op500_base_url or not self.op500_rtp_port:
             logger.warning("     ✗ OP500 not configured, skipping RTP loopback")
             return
         
+        if not self.stream_reader:
+            logger.warning("     ✗ StreamReader not set, cannot start RTP loopback")
+            return
+        
         try:
-            import requests
+            # StreamReader'da RTP sender başlat (sender/add ile register olacak)
+            logger.info("     → Starting RTP sender (will register via sender/add)...")
+            self.stream_reader._start_rtp_sender()
             
-            # Step 1: RTP stream başlat (flag set et - StreamReader bunu okuyacak)
-            self.rtp_loopback_active = True
-            logger.info("     ✓ Step 1: RTP stream activated (port={})", self.op500_rtp_port)
-            
-            # Step 2: OP500 /add endpoint'ine istek at
-            add_url = f"{self.op500_base_url}detectors/add"
-            add_payload = {
-                "port": int(self.op500_rtp_port),
-                "type": "RTP"
-            }
-            logger.info("     → Step 2: Sending POST {} with payload={}", add_url, add_payload)
-            response = requests.post(add_url, json=add_payload, timeout=3)
-            
-            if response.status_code in (200, 201):
-                logger.info("     ✓ OP500 /add successful (status={})", response.status_code)
+            # Başarılı başlatma kontrolü
+            if self.stream_reader._rtp_active and self.stream_reader._rtp_proc:
+                logger.info("     ✓ RTP sender started and registered (port={})", self.op500_rtp_port)
+                self.rtp_loopback_active = True
             else:
-                logger.warning("     ✗ OP500 /add failed: status={}, response={}", 
-                             response.status_code, response.text[:200])
+                logger.warning("     ✗ RTP sender failed to start")
+                self.rtp_loopback_active = False
         except Exception as e:
             logger.error("     ✗ RTP loopback start error: {}", e)
             self.rtp_loopback_active = False  # Hata durumunda geri al

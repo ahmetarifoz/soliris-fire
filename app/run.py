@@ -67,6 +67,9 @@ def main():
         # Also configure StreamReader for OP500 sender registration
         sr.op500_enabled = True
         sr.op500_base_url = cfg.op500.base_url.unicode_string()
+    
+    # Set StreamReader reference in detector (for RTP loopback control)
+    det.stream_reader = sr
 
     # Start API server in background thread
     api_thread = threading.Thread(
