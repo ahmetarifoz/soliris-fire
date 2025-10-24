@@ -326,9 +326,9 @@ class StreamReader:
             "-strict",
             "experimental",
             "-probesize",
-            "50M",  # Increased for RTP streams
+            "100M",  # Increased for RTP streams (was 50M)
             "-analyzeduration",
-            "5000000",  # 5 seconds
+            "10000000",  # 10 seconds (was 5s)
             "-thread_queue_size",
             "512",  # Larger thread queue for better performance
         ]
@@ -564,6 +564,17 @@ class StreamReader:
         if not self._rtp_enabled:
             return
         
+        # Register with OP500 first time (sender/add)
+        # This tells OP500 "I will send to this port"
+        if not hasattr(self, '_rtp_registered'):
+            self._rtp_registered = False
+        
+        if not self._rtp_registered:
+            if self._register_sender_with_op500():
+                self._rtp_registered = True
+            else:
+                logger.warning("OP500 sender registration (add) failed, continuing anyway")
+        
         # Close existing process if any
         if self._rtp_proc:
             self._stop_rtp_sender()
@@ -672,10 +683,6 @@ class StreamReader:
             encoder = "h264_nvenc (GPU)" if use_nvenc else "libx264 (CPU)"
             logger.info("RTP sender started (detection-triggered): {} [encoder={}, payload_type={}, packetization_mode={}]", 
                        rtp_url, encoder, payload_type, packetization_mode)
-            
-            # Register with OP500 after RTP sender has started
-            if not self._register_sender_with_op500():
-                logger.warning("OP500 sender registration failed after RTP start")
         except Exception as e:
             logger.error("Failed to start RTP sender: {}", e)
             self._rtp_proc = None

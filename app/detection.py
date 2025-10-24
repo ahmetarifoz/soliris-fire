@@ -168,24 +168,14 @@ class SmokeDetector:
         )
     
     def _start_rtp_loopback(self):
-        """RTP loopback başlat (OP500 sender API)."""
-        if not self.op500_enabled or not self.op500_base_url or not self.op500_rtp_port:
-            return
-        
+        """RTP loopback başlat - StreamReader'a trigger gönder."""
+        # NOT: OP500 sender/add registration StreamReader._start_rtp_sender() içinde yapılır
+        # Burada sadece RTP streaming'i aktif hale getiriyoruz
         if self.rtp_loopback_active:
             return  # Zaten aktif
         
-        try:
-            import requests
-            url = f"{self.op500_base_url}detectors/sender/{self.op500_rtp_port}"
-            response = requests.post(url, timeout=2)
-            if response.status_code in (200, 201):
-                self.rtp_loopback_active = True
-                logger.info("RTP loopback started: port={}", self.op500_rtp_port)
-            else:
-                logger.warning("RTP loopback start failed: status={}", response.status_code)
-        except Exception as e:
-            logger.error("RTP loopback start error: {}", e)
+        self.rtp_loopback_active = True
+        logger.debug("RTP loopback marked as active (StreamReader will handle sender/add)")
     
     def _stop_rtp_loopback(self):
         """RTP loopback durdur (OP500 sender API DELETE)."""
