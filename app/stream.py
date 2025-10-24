@@ -149,6 +149,10 @@ class StreamReader:
         self._rtp_max_reconnect_attempts = 20
         self._rtp_reconnect_delay = 2.0  # Initial delay in seconds
         self._rtp_last_reconnect_time = 0.0
+        # Health check: detect frozen streams
+        self._rtp_last_successful_send = 0.0
+        self._rtp_health_check_interval = 10.0  # Check every 10 seconds
+        self._rtp_freeze_timeout = 30.0  # Restart if no frames sent for 30s
         
         # OP500 integration
         self.op500_base_url = None  # Will be set from config
@@ -679,6 +683,7 @@ class StreamReader:
             
             self._rtp_active = True
             self._rtp_last_frame_time = time.time()
+            self._rtp_last_successful_send = time.time()  # Reset health check
             self._rtp_reconnect_attempts = 0  # Reset reconnect counter on success
             encoder = "h264_nvenc (GPU)" if use_nvenc else "libx264 (CPU)"
             logger.info("RTP sender started (detection-triggered): {} [encoder={}, payload_type={}, packetization_mode={}]", 
@@ -719,13 +724,48 @@ class StreamReader:
         if self._rtp_active and self._rtp_proc:
             self._rtp_reconnect_attempts = 0  # Reset on successful trigger
     
+    def _check_rtp_health(self):
+        """Check RTP stream health - restart if frozen."""
+        if not self._rtp_active or not self._rtp_proc:
+            return
+        
+        # Skip if we haven't started sending yet
+        if self._rtp_last_successful_send == 0.0:
+            return
+        
+        current_time = time.time()
+        time_since_last_send = current_time - self._rtp_last_successful_send
+        
+        # Check if stream is frozen (no successful sends for too long)
+        if time_since_last_send > self._rtp_freeze_timeout:
+            logger.warning(
+                "RTP stream frozen: no frames sent for {:.1f}s (timeout={}s). Restarting...",
+                time_since_last_send, self._rtp_freeze_timeout
+            )
+            self._stop_rtp_sender()
+            self._rtp_active = False
+            
+            # Attempt restart
+            if self._rtp_reconnect_attempts < self._rtp_max_reconnect_attempts:
+                self._rtp_reconnect_attempts += 1
+                self._rtp_last_reconnect_time = current_time
+                logger.info("RTP health check restart attempt {}/{}", 
+                           self._rtp_reconnect_attempts, self._rtp_max_reconnect_attempts)
+                self._start_rtp_sender()
+    
     def _send_frame_to_rtp(self, frame):
         """Send a single frame to RTP output if streaming is active."""
         if not self._rtp_enabled or not self._rtp_active:
             return
         
+        # Health check: detect frozen streams
+        current_time = time.time()
+        if self._rtp_last_successful_send > 0:
+            if current_time - self._rtp_last_successful_send > self._rtp_health_check_interval:
+                self._check_rtp_health()
+        
         # Check if we should stop streaming (timeout)
-        if time.time() - self._rtp_last_frame_time > self._rtp_stream_duration:
+        if current_time - self._rtp_last_frame_time > self._rtp_stream_duration:
             logger.info("RTP stream timeout, stopping sender")
             self._stop_rtp_sender()
             return
@@ -776,6 +816,9 @@ class StreamReader:
             frame_bytes = frame.tobytes()
             self._rtp_proc.stdin.write(frame_bytes)
             self._rtp_proc.stdin.flush()
+            
+            # Update health check timestamp
+            self._rtp_last_successful_send = time.time()
         except BrokenPipeError:
             logger.warning("RTP pipe broken, attempting reconnect...")
             self._rtp_proc = None
