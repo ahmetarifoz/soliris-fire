@@ -176,15 +176,15 @@ class SmokeDetector:
         if self.stream_reader and self.stream_reader._rtp_active:
             logger.debug("     RTP loopback already active, skipping")
             self.rtp_loopback_active = True  # Sync flag
-            return  # Zaten aktif
+            return False  # Zaten aktif, yeni başlatma yok
         
         if not self.op500_enabled or not self.op500_base_url or not self.op500_rtp_port:
             logger.warning("     ✗ OP500 not configured, skipping RTP loopback")
-            return
+            return False
         
         if not self.stream_reader:
             logger.warning("     ✗ StreamReader not set, cannot start RTP loopback")
-            return
+            return False
         
         try:
             # StreamReader'da RTP sender başlat (sender/add ile register olacak)
@@ -195,12 +195,15 @@ class SmokeDetector:
             if self.stream_reader._rtp_active and self.stream_reader._rtp_proc:
                 logger.info("     ✓ RTP sender started and registered (port={})", self.op500_rtp_port)
                 self.rtp_loopback_active = True
+                return True  # Yeni başlatıldı!
             else:
                 logger.warning("     ✗ RTP sender failed to start")
                 self.rtp_loopback_active = False
+                return False
         except Exception as e:
             logger.error("     ✗ RTP loopback start error: {}", e)
             self.rtp_loopback_active = False  # Hata durumunda geri al
+            return False
     
     def _stop_rtp_loopback(self):
         """RTP loopback durdur (OP500 sender API DELETE)."""
@@ -363,21 +366,18 @@ class SmokeDetector:
                     logger.info("🔥 Detection CONFIRMED: {} (conf={:.3f}, model={})", 
                                label, conf, "night" if m is self.night_model else "day")
                     
-                    # İlk detection mı kontrol et (RTP henüz aktif değilse)
-                    is_first_detection = not self.rtp_loopback_active
-                    
-                    # RTP loopback başlat (ilk detection'da)
+                    # RTP loopback başlat (return: True=yeni başlatıldı, False=zaten aktif)
                     logger.info("  ├─ Step 1: Starting RTP loopback...")
-                    self._start_rtp_loopback()
+                    rtp_just_started = self._start_rtp_loopback()
                     self.last_detection_time = now
                     
                     logger.info("  ├─ Step 2: Preparing alert payload...")
                     payload = self._prepare_payload(frame, label, conf, xyxy)
-                    payload['_trigger_op500'] = is_first_detection  # Flag for maybe_alert
+                    payload['_trigger_op500'] = rtp_just_started  # Trigger sadece RTP yeni başlatıldıysa
                     self.last_alert[label] = now
                     
-                    logger.info("  └─ Step 3: Alert ready to send (cooldown={}s)", 
-                               self.cooldown_map[label])
+                    logger.info("  └─ Step 3: Alert ready to send (cooldown={}s, trigger_op500={})", 
+                               self.cooldown_map[label], rtp_just_started)
                     return payload
                 else:
                     seen_true[label] = True
@@ -441,17 +441,18 @@ class SmokeDetector:
     async def maybe_alert(self, payload: dict):
         # Always keep legacy webhook
         await send_webhook(self.webhook_url, payload, self.webhook_secret)
-        # Optional OP500 trigger (only on first detection)
+        # Optional OP500 trigger (only when RTP was just started)
         try:
             if self.op500_enabled and self.op500_base_url and self.op500_rtp_port:
-                # Only trigger on first detection (before RTP was active)
+                # Only trigger if RTP was just started (not already active)
                 should_trigger = payload.pop('_trigger_op500', False)
                 if not should_trigger:
-                    logger.debug("Not first detection, skipping OP500 trigger")
+                    logger.debug("RTP already active, skipping OP500 trigger")
                     return
                 
                 event_type = payload.get("label", "")
                 if event_type:
+                    logger.info("RTP just started, sending OP500 trigger")
                     await send_op500_trigger(
                         base_url=self.op500_base_url,
                         port=int(self.op500_rtp_port),
