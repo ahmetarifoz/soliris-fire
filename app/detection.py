@@ -437,9 +437,14 @@ class SmokeDetector:
     async def maybe_alert(self, payload: dict):
         # Always keep legacy webhook
         await send_webhook(self.webhook_url, payload, self.webhook_secret)
-        # Optional OP500 trigger
+        # Optional OP500 trigger (only if RTP is NOT active)
         try:
             if self.op500_enabled and self.op500_base_url and self.op500_rtp_port:
+                # Skip trigger if RTP loopback is active
+                if self.rtp_loopback_active:
+                    logger.debug("RTP loopback active, skipping OP500 trigger")
+                    return
+                
                 event_type = payload.get("label", "")
                 if event_type:
                     await send_op500_trigger(
