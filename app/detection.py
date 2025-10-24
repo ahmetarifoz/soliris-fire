@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import time
+from collections import deque
 from typing import Dict, Iterable, Optional, Union
 
 import cv2
@@ -355,8 +356,9 @@ class SmokeDetector:
                     seen_true[label] = True
                     # Detection var ama temporal threshold geçmedi, yine de RTP'yi canlı tut
                     self.last_detection_time = now
+                    buf = self.temporal[label].buffers.get(label, deque())
                     logger.debug("Detection seen but temporal threshold not met ({}/{})", 
-                                self.temporal[label].count, self.temporal[label].min_hits)
+                                sum(buf), self.temporal[label].min_hits)
 
             for cls in self.classes:
                 if not seen_true[cls]:
