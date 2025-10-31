@@ -146,13 +146,13 @@ class StreamReader:
         self._rtp_last_frame_time = 0.0
         self._rtp_stream_duration = 1600.0  # Stream for 30 seconds after detection
         self._rtp_reconnect_attempts = 0
-        self._rtp_max_reconnect_attempts = 20
-        self._rtp_reconnect_delay = 2.0  # Initial delay in seconds
+        self._rtp_max_reconnect_attempts = 30
+        self._rtp_reconnect_delay = 3.0  # Initial delay in seconds
         self._rtp_last_reconnect_time = 0.0
         # Health check: detect frozen streams
         self._rtp_last_successful_send = 0.0
-        self._rtp_health_check_interval = 10.0  # Check every 10 seconds
-        self._rtp_freeze_timeout = 30.0  # Restart if no frames sent for 30s
+        self._rtp_health_check_interval = 5.0  # Check every 10 seconds
+        self._rtp_freeze_timeout = 10.0  # Restart if no frames sent for 30s
         
         # OP500 integration
         self.op500_base_url = None  # Will be set from config
@@ -580,8 +580,8 @@ class StreamReader:
                 logger.warning("OP500 sender registration (add) failed, continuing anyway")
         
         # Close existing process if any
-        if self._rtp_proc:
-            self._stop_rtp_sender()
+        # if self._rtp_proc:
+        #     self._stop_rtp_sender()
         
         try:
             rtp_url = f"rtp://{self.rtp_output_host}:{self.rtp_output_port}"

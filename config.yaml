@@ -13,24 +13,24 @@ ingest:
     hw: cuda 
     bin_path: "C:/ffmpeg/bin/ffmpeg.exe"               # cuda | null (CPU)
     loglevel: warning        # ffmpeg log seviyesi
-    width: 1920       # çıkış frame boyutu
-    height: 1080
+    width: 1280       # çıkış frame boyutu
+    height: 720
     queue_size: 5            # bounded queue, dolarsa en eskisini at
     reconnect_seconds: 2.0   # kopunca yeniden bağlanma aralığı
 
 detect:
   classes: ["fire", "smoke"]
-  conf: { fire: 0.40, smoke: 0.85 }  # Fire için düşürüldü (uzaktaki küçük ateşler için)
+  conf: { fire: 0.45, smoke: 0.85 }  # Fire için düşürüldü (uzaktaki küçük ateşler için)
   min_area: { fire: 150, smoke: 1000 }  # Küçük ateşler için düşürüldü (uzaklık)
   cooldown_seconds: { fire: 60, smoke: 1200 }
   temporal_window: 8  # Orta uzunlukta pencere
-  temporal_min_hits: { fire: 6, smoke: 3 }  # Uzaktaki ateşler için gevşetildi (3/5 frame)
+  temporal_min_hits: { fire: 3, smoke: 3 }  # Uzaktaki ateşler için gevşetildi (3/5 frame)
   frame_skip: 1  # Her frame kontrol et (uzaktaki ateşler için)
   size_pct_small: 0.002
   size_pct_medium: 0.010
   # Static object filter (statik kırmızı objeleri filtrele - tabelalar, lambalar, sandalyeler)
   static_filter:
-    enabled: false              # Static filter aktif/pasif
+    enabled: true              # Static filter aktif/pasif
     flow_threshold: 0.5        # Optical flow eşiği (px/frame) - ARTTIRILDI
     area_change_threshold: 0.02  # Alan değişim eşiği (8%) - ARTTIRILDI
     iou_threshold: 0.95       # IoU eşiği (>0.85 = statik) - DÜŞÜRÜLDÜ
@@ -59,8 +59,8 @@ streams:
     source: ./streams/cam1.sdp
     # source: "./fire-test.mp4"
     backend: ffmpeg          # RTP/SDP dinleme için FFmpeg
-    width: 1920   
-    height: 1080
+    width: 1280   
+    height: 720
     ffmpeg_hw: cuda       # inherit | cuda | null
     reconnect_seconds: inherit
     queue_size: inherit

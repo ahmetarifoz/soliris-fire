@@ -75,7 +75,7 @@ def main():
     api_thread = threading.Thread(
         target=start_api_server,
         args=(det,),
-        kwargs={"host": "0.0.0.0", "port": 8000},
+        kwargs={"host": "10.40.240.79", "port": 8000},
         daemon=True
     )
     api_thread.start()

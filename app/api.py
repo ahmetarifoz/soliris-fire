@@ -111,7 +111,7 @@ async def get_detectors():
     }
 
 
-def start_api_server(detector_instance, host: str = "0.0.0.0", port: int = 8000):
+def start_api_server(detector_instance, host: str = "10.40.240.79", port: int = 8000):
     """Start the API server in a separate thread."""
     global detector
     detector = detector_instance

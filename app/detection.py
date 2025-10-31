@@ -217,11 +217,13 @@ class SmokeDetector:
             import requests
             url = f"{self.op500_base_url}detectors/sender/{self.op500_rtp_port}"
             logger.info("🛑 Stopping RTP loopback: DELETE {}", url)
-            response = requests.delete(url, timeout=2)
+            response = requests.delete(url, timeout=4)
             if response.status_code in (200, 204):
                 self.rtp_loopback_active = False
+                self.stream_reader._rtp_active = False
                 logger.info("   ✓ RTP loopback stopped successfully (port={})", self.op500_rtp_port)
             else:
+                self.rtp_loopback_active = False
                 logger.warning("   ✗ RTP loopback stop failed: status={}", response.status_code)
         except Exception as e:
             logger.error("   ✗ RTP loopback stop error: {}", e)
@@ -445,10 +447,10 @@ class SmokeDetector:
         try:
             if self.op500_enabled and self.op500_base_url and self.op500_rtp_port:
                 # Only trigger if RTP was just started (not already active)
-                should_trigger = payload.pop('_trigger_op500', False)
-                if not should_trigger:
-                    logger.debug("RTP already active, skipping OP500 trigger")
-                    return
+                # should_trigger = payload.pop('_trigger_op500', False)
+                # if not should_trigger:
+                #     logger.debug("RTP already active, skipping OP500 trigger")
+                #     return
                 
                 event_type = payload.get("label", "")
                 if event_type:
@@ -457,7 +459,7 @@ class SmokeDetector:
                         base_url=self.op500_base_url,
                         port=int(self.op500_rtp_port),
                         event_type="TEST",
-                        delay_sec=3
+                        delay_sec=5
                     )
         except Exception as e:
             logger.warning("OP500 trigger error: {}", e)
