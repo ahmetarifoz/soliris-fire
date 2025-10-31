@@ -535,6 +535,7 @@ class StreamReader:
     def _register_sender_with_op500(self):
         """Register RTP sender with OP500 before starting stream."""
         if not self.op500_enabled or not self.op500_base_url:
+            logger.debug("OP500 not enabled, skipping sender registration")
             return True  # Skip if OP500 not enabled
         
         try:
@@ -546,21 +547,27 @@ class StreamReader:
                 "payload_type": getattr(self, '_detected_payload_type', 96)
             }
             
-            logger.info("Registering RTP sender with OP500: {} -> {}:{}", 
-                       url, self.rtp_output_host, self.rtp_output_port)
+            logger.info("📡 Registering RTP sender with OP500...")
+            logger.info("   URL: {}", url)
+            logger.info("   Payload: {}", payload)
             
             response = requests.post(url, json=payload, timeout=5)
             
+            logger.info("   Response status: {}", response.status_code)
+            logger.info("   Response body: {}", response.text[:500])
+            
             if response.status_code == 200 or response.status_code == 201:
-                logger.info("OP500 sender registration successful: {}", response.json())
+                logger.info("✅ OP500 sender registration successful")
                 return True
             else:
-                logger.warning("OP500 sender registration failed ({}): {}", 
-                             response.status_code, response.text)
+                logger.warning("❌ OP500 sender registration failed (status={}): {}", 
+                             response.status_code, response.text[:200])
                 return False
                 
         except Exception as e:
-            logger.error("Failed to register sender with OP500: {}", e)
+            logger.error("❌ Failed to register sender with OP500: {}", e)
+            import traceback
+            logger.error("Traceback: {}", traceback.format_exc())
             return False
     
     def _start_rtp_sender(self):
@@ -572,12 +579,19 @@ class StreamReader:
         # This tells OP500 "I will send to this port"
         if not hasattr(self, '_rtp_registered'):
             self._rtp_registered = False
+            logger.debug("Initializing _rtp_registered flag to False")
+        
+        logger.info("RTP registration status: _rtp_registered={}", self._rtp_registered)
         
         if not self._rtp_registered:
+            logger.info("Attempting OP500 sender registration...")
             if self._register_sender_with_op500():
                 self._rtp_registered = True
+                logger.info("Sender registration successful, flag set to True")
             else:
-                logger.warning("OP500 sender registration (add) failed, continuing anyway")
+                logger.warning("⚠️ OP500 sender registration (add) failed, continuing anyway")
+        else:
+            logger.info("Sender already registered, skipping registration")
         
         # Close existing process if any
         # if self._rtp_proc:
@@ -709,6 +723,9 @@ class StreamReader:
             finally:
                 self._rtp_proc = None
                 self._rtp_active = False
+                # Reset registration flag so sender/add is called again on restart
+                self._rtp_registered = False
+                logger.debug("RTP registration flag reset")
     
     def trigger_rtp_stream(self):
         """Trigger RTP streaming for a duration after detection."""
