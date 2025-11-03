@@ -172,61 +172,92 @@ class SmokeDetector:
     
     def _start_rtp_loopback(self):
         """RTP loopback başlat - RTP sender register (sender/add ile hem sender hem detector kaydı)."""
+        logger.info("[LOOPBACK START] Checking RTP loopback state...")
+        logger.info("[LOOPBACK START] Current state: rtp_loopback_active={}", self.rtp_loopback_active)
+        
         # StreamReader'ın RTP durumunu kontrol et (asıl kaynak)
+        if self.stream_reader:
+            logger.info("[LOOPBACK START] StreamReader state: _rtp_active={}, _rtp_proc={}, _rtp_registered={}",
+                       self.stream_reader._rtp_active,
+                       self.stream_reader._rtp_proc is not None,
+                       getattr(self.stream_reader, '_rtp_registered', 'NOT_SET'))
+        
         if self.stream_reader and self.stream_reader._rtp_active:
-            logger.debug("     RTP loopback already active, skipping")
+            logger.info("[LOOPBACK START] ✓ RTP loopback already active, skipping")
             self.rtp_loopback_active = True  # Sync flag
             return False  # Zaten aktif, yeni başlatma yok
         
         if not self.op500_enabled or not self.op500_base_url or not self.op500_rtp_port:
-            logger.warning("     ✗ OP500 not configured, skipping RTP loopback")
+            logger.warning("[LOOPBACK START] ✗ OP500 not configured, skipping RTP loopback")
+            logger.warning("[LOOPBACK START]   op500_enabled={}, base_url={}, rtp_port={}",
+                         self.op500_enabled, self.op500_base_url, self.op500_rtp_port)
             return False
         
         if not self.stream_reader:
-            logger.warning("     ✗ StreamReader not set, cannot start RTP loopback")
+            logger.warning("[LOOPBACK START] ✗ StreamReader not set, cannot start RTP loopback")
             return False
         
         try:
             # StreamReader'da RTP sender başlat (sender/add ile register olacak)
-            logger.info("     → Starting RTP sender (will register via sender/add)...")
+            logger.info("[LOOPBACK START] → Starting RTP sender (will register via sender/add)...")
             self.stream_reader._start_rtp_sender()
             
             # Başarılı başlatma kontrolü
+            logger.info("[LOOPBACK START] Checking if RTP sender started successfully...")
+            logger.info("[LOOPBACK START] After start: _rtp_active={}, _rtp_proc={}",
+                       self.stream_reader._rtp_active,
+                       self.stream_reader._rtp_proc is not None)
+            
             if self.stream_reader._rtp_active and self.stream_reader._rtp_proc:
-                logger.info("     ✓ RTP sender started and registered (port={})", self.op500_rtp_port)
+                logger.info("[LOOPBACK START] ✅ RTP sender started and registered (port={})", self.op500_rtp_port)
                 self.rtp_loopback_active = True
                 return True  # Yeni başlatıldı!
             else:
-                logger.warning("     ✗ RTP sender failed to start")
+                logger.warning("[LOOPBACK START] ❌ RTP sender failed to start")
                 self.rtp_loopback_active = False
                 return False
         except Exception as e:
-            logger.error("     ✗ RTP loopback start error: {}", e)
+            logger.error("[LOOPBACK START] ❌ RTP loopback start error: {}", e)
+            import traceback
+            logger.error("[LOOPBACK START] Traceback: {}", traceback.format_exc())
             self.rtp_loopback_active = False  # Hata durumunda geri al
             return False
     
     def _stop_rtp_loopback(self):
         """RTP loopback durdur (OP500 sender API DELETE)."""
+        logger.info("[LOOPBACK STOP] Attempting to stop RTP loopback...")
+        logger.info("[LOOPBACK STOP] Current state: rtp_loopback_active={}", self.rtp_loopback_active)
+        
         if not self.op500_enabled or not self.op500_base_url or not self.op500_rtp_port:
+            logger.debug("[LOOPBACK STOP] OP500 not configured, skipping")
             return
         
         if not self.rtp_loopback_active:
+            logger.debug("[LOOPBACK STOP] RTP loopback already inactive, skipping")
             return  # Zaten kapalı
         
         try:
             import requests
             url = f"{self.op500_base_url}detectors/sender/{self.op500_rtp_port}"
-            logger.info("🛑 Stopping RTP loopback: DELETE {}", url)
+            logger.info("[LOOPBACK STOP] 🛑 Stopping RTP loopback: DELETE {}", url)
+            logger.info("[LOOPBACK STOP] Sending DELETE request...")
             response = requests.delete(url, timeout=4)
+            logger.info("[LOOPBACK STOP] DELETE request completed")
+            logger.info("[LOOPBACK STOP] Response status: {}", response.status_code)
+            logger.info("[LOOPBACK STOP] Response body: {}", response.text[:200])
+            
             if response.status_code in (200, 204):
                 self.rtp_loopback_active = False
-                self.stream_reader._rtp_active = False
-                logger.info("   ✓ RTP loopback stopped successfully (port={})", self.op500_rtp_port)
+                if self.stream_reader:
+                    self.stream_reader._stop_rtp_sender()
+                logger.info("[LOOPBACK STOP] ✅ RTP loopback stopped successfully (port={})", self.op500_rtp_port)
             else:
                 self.rtp_loopback_active = False
-                logger.warning("   ✗ RTP loopback stop failed: status={}", response.status_code)
+                logger.warning("[LOOPBACK STOP] ❌ RTP loopback stop failed: status={}", response.status_code)
         except Exception as e:
-            logger.error("   ✗ RTP loopback stop error: {}", e)
+            logger.error("[LOOPBACK STOP] ❌ RTP loopback stop error: {}", e)
+            import traceback
+            logger.error("[LOOPBACK STOP] Traceback: {}", traceback.format_exc())
     
     def _check_rtp_auto_close(self):
         """RTP loopback otomatik kapanma kontrolü."""
@@ -238,10 +269,12 @@ class SmokeDetector:
         
         if elapsed > self.op500_rtp_auto_close_seconds:
             logger.info(
-                "⏱️  RTP auto-close triggered: no detection for {:.0f}s (threshold={}s)",
+                "[AUTO-CLOSE] ⏱️  RTP auto-close triggered: no detection for {:.0f}s (threshold={}s)",
                 elapsed, self.op500_rtp_auto_close_seconds
             )
+            logger.info("[AUTO-CLOSE] Calling _stop_rtp_loopback()...")
             self._stop_rtp_loopback()
+            logger.info("[AUTO-CLOSE] _stop_rtp_loopback() completed")
       
     def _prepare_payload(self, frame, label: str, conf: float, xyxy):
         x1, y1, x2, y2 = map(float, xyxy)

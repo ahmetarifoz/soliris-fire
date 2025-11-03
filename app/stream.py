@@ -547,55 +547,87 @@ class StreamReader:
                 "payload_type": getattr(self, '_detected_payload_type', 96)
             }
             
-            logger.info("📡 Registering RTP sender with OP500...")
-            logger.info("   URL: {}", url)
-            logger.info("   Payload: {}", payload)
+            logger.info("📡 [SENDER/ADD] Registering RTP sender with OP500...")
+            logger.info("   [SENDER/ADD] URL: {}", url)
+            logger.info("   [SENDER/ADD] Payload: {}", payload)
+            logger.info("   [SENDER/ADD] OP500 enabled: {}", self.op500_enabled)
+            logger.info("   [SENDER/ADD] OP500 base URL: {}", self.op500_base_url)
+            logger.info("   [SENDER/ADD] RTP output host: {}", self.rtp_output_host)
+            logger.info("   [SENDER/ADD] RTP output port: {}", self.rtp_output_port)
             
+            logger.info("   [SENDER/ADD] Sending POST request...")
             response = requests.post(url, json=payload, timeout=5)
+            logger.info("   [SENDER/ADD] POST request completed")
             
-            logger.info("   Response status: {}", response.status_code)
-            logger.info("   Response body: {}", response.text[:500])
+            logger.info("   [SENDER/ADD] Response status: {}", response.status_code)
+            logger.info("   [SENDER/ADD] Response headers: {}", dict(response.headers))
+            logger.info("   [SENDER/ADD] Response body: {}", response.text[:500])
             
             if response.status_code == 200 or response.status_code == 201:
-                logger.info("✅ OP500 sender registration successful")
+                logger.info("✅ [SENDER/ADD] OP500 sender registration successful")
                 return True
             else:
-                logger.warning("❌ OP500 sender registration failed (status={}): {}", 
+                logger.warning("❌ [SENDER/ADD] OP500 sender registration failed (status={}): {}", 
                              response.status_code, response.text[:200])
                 return False
                 
-        except Exception as e:
-            logger.error("❌ Failed to register sender with OP500: {}", e)
+        except requests.exceptions.Timeout as e:
+            logger.error("❌ [SENDER/ADD] Request timeout: {}", e)
             import traceback
-            logger.error("Traceback: {}", traceback.format_exc())
+            logger.error("[SENDER/ADD] Traceback: {}", traceback.format_exc())
+            return False
+        except requests.exceptions.ConnectionError as e:
+            logger.error("❌ [SENDER/ADD] Connection error: {}", e)
+            import traceback
+            logger.error("[SENDER/ADD] Traceback: {}", traceback.format_exc())
+            return False
+        except Exception as e:
+            logger.error("❌ [SENDER/ADD] Failed to register sender with OP500: {}", e)
+            import traceback
+            logger.error("[SENDER/ADD] Traceback: {}", traceback.format_exc())
             return False
     
     def _start_rtp_sender(self):
         """Start FFmpeg process to send frames via RTP with SDP-compatible settings."""
         if not self._rtp_enabled:
+            logger.debug("[RTP START] RTP not enabled, skipping")
             return
         
         # Register with OP500 first time (sender/add)
         # This tells OP500 "I will send to this port"
         if not hasattr(self, '_rtp_registered'):
             self._rtp_registered = False
-            logger.debug("Initializing _rtp_registered flag to False")
+            logger.debug("[RTP START] Initializing _rtp_registered flag to False")
         
-        logger.info("RTP registration status: _rtp_registered={}", self._rtp_registered)
+        logger.info("[RTP START] RTP registration status: _rtp_registered={}", self._rtp_registered)
+        logger.info("[RTP START] RTP active status: _rtp_active={}", self._rtp_active)
+        logger.info("[RTP START] RTP proc exists: {}", self._rtp_proc is not None)
+        
+        # Check if already active and running
+        if self._rtp_active and self._rtp_proc and self._rtp_proc.poll() is None:
+            logger.info("[RTP START] RTP sender already active and running, skipping")
+            return
+        
+        # Clean up any dead process
+        if self._rtp_proc:
+            logger.warning("[RTP START] Found existing RTP process (possibly dead), cleaning up...")
+            try:
+                self._rtp_proc.kill()
+            except Exception:
+                pass
+            self._rtp_proc = None
+            self._rtp_active = False
+            logger.info("[RTP START] Cleaned up old process")
         
         if not self._rtp_registered:
-            logger.info("Attempting OP500 sender registration...")
+            logger.info("[RTP START] Attempting OP500 sender registration...")
             if self._register_sender_with_op500():
                 self._rtp_registered = True
-                logger.info("Sender registration successful, flag set to True")
+                logger.info("[RTP START] ✅ Sender registration successful, flag set to True")
             else:
-                logger.warning("⚠️ OP500 sender registration (add) failed, continuing anyway")
+                logger.warning("[RTP START] ⚠️ OP500 sender registration (add) failed, continuing anyway")
         else:
-            logger.info("Sender already registered, skipping registration")
-        
-        # Close existing process if any
-        # if self._rtp_proc:
-        #     self._stop_rtp_sender()
+            logger.info("[RTP START] Sender already registered, skipping registration")
         
         try:
             rtp_url = f"rtp://{self.rtp_output_host}:{self.rtp_output_port}"
@@ -709,37 +741,61 @@ class StreamReader:
     
     def _stop_rtp_sender(self):
         """Stop the RTP sender process."""
+        logger.info("[RTP STOP] Stopping RTP sender...")
+        logger.info("[RTP STOP] Current state: _rtp_proc={}, _rtp_active={}, _rtp_registered={}", 
+                   self._rtp_proc is not None, self._rtp_active, 
+                   getattr(self, '_rtp_registered', 'NOT_SET'))
+        
         if self._rtp_proc:
             try:
                 self._rtp_proc.stdin.close()
                 self._rtp_proc.terminate()
                 self._rtp_proc.wait(timeout=1)
-                logger.info("RTP sender stopped")
-            except Exception:
+                logger.info("[RTP STOP] ✅ RTP sender process terminated")
+            except Exception as e:
+                logger.warning("[RTP STOP] Error during graceful shutdown: {}", e)
                 try:
                     self._rtp_proc.kill()
-                except Exception:
-                    pass
+                    logger.info("[RTP STOP] RTP sender process killed")
+                except Exception as e2:
+                    logger.error("[RTP STOP] Error during force kill: {}", e2)
             finally:
                 self._rtp_proc = None
                 self._rtp_active = False
                 # Reset registration flag so sender/add is called again on restart
                 self._rtp_registered = False
-                logger.debug("RTP registration flag reset")
+                logger.info("[RTP STOP] ✅ RTP registration flag reset to False")
+                logger.info("[RTP STOP] Final state: _rtp_proc=None, _rtp_active=False, _rtp_registered=False")
+        else:
+            logger.debug("[RTP STOP] No RTP process to stop")
     
     def trigger_rtp_stream(self):
         """Trigger RTP streaming for a duration after detection."""
+        logger.info("[TRIGGER RTP] trigger_rtp_stream() called")
+        logger.info("[TRIGGER RTP] Current state: _rtp_enabled={}, _rtp_active={}, _rtp_proc={}",
+                   self._rtp_enabled, self._rtp_active, self._rtp_proc is not None)
+        
         if not self._rtp_enabled:
+            logger.debug("[TRIGGER RTP] RTP not enabled, skipping")
             return
         
         # Start sender if not active
         if not self._rtp_active or not self._rtp_proc:
+            logger.info("[TRIGGER RTP] RTP not active, starting sender...")
             self._start_rtp_sender()
+            logger.info("[TRIGGER RTP] After start: _rtp_active={}, _rtp_proc={}",
+                       self._rtp_active, self._rtp_proc is not None)
+        else:
+            logger.info("[TRIGGER RTP] RTP already active, extending duration")
         
         # Reset the timer and reconnect counter (successful detection = reset)
         self._rtp_last_frame_time = time.time()
         if self._rtp_active and self._rtp_proc:
             self._rtp_reconnect_attempts = 0  # Reset on successful trigger
+            logger.info("[TRIGGER RTP] ✅ RTP stream triggered (duration extended by {}s)",
+                       self._rtp_stream_duration)
+        else:
+            logger.warning("[TRIGGER RTP] ❌ RTP stream trigger failed")
     
     def _check_rtp_health(self):
         """Check RTP stream health - restart if frozen."""
