@@ -75,7 +75,12 @@ def main():
     api_thread = threading.Thread(
         target=start_api_server,
         args=(det,),
-        kwargs={"host": "10.40.240.79", "port": 8000},
+        kwargs={
+            "stream_reader_instance": sr,
+            "config_file": "config.yaml",
+            "host": "0.0.0.0",  # Bind to all interfaces
+            "port": 8000
+        },
         daemon=True
     )
     api_thread.start()
@@ -84,6 +89,10 @@ def main():
     frame_idx = 0
     target_fps = 25.0  # Target FPS for video playback
     frame_interval = 1.0 / target_fps
+    
+    # FPS calculation
+    fps_prev_time = time.time()
+    fps_value = 0.0
     
     # Check if source is a file (for timing control)
     is_file_source = not (stream.source.startswith("rtsp://") or 
@@ -128,6 +137,14 @@ def main():
                 # tek seferlik kısa async çağrı
                 asyncio.run(det.maybe_alert(payload))    
 
+            # Calculate FPS
+            fps_now = time.time()
+            fps_value = 1.0 / max(1e-6, (fps_now - fps_prev_time))
+            fps_prev_time = fps_now
+            
+            # Update FPS in enterprise dashboard
+            hud_mod.draw_fps(frame, fps_value)
+            
             # Draw detection boxes for RTP output and HUD
             # Always call draw_boxes to show persistent fire detections
             vis = hud_mod.draw_boxes(frame, dets)

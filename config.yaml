@@ -50,14 +50,15 @@ webhook:
 
 # OP500 tetikleyici ayarları (opsiyonel). Eski webhook sistemi aynen çalışmaya devam eder.
 op500:
-  enabled: true                    # OP500 tetikleyicisi aktif
+  enabled: false                    # OP500 tetikleyicisi aktif
   base_url: http://10.40.240.80:8884/api/v1/
   rtp_auto_close_seconds: 120       # RTP loopback otomatik kapanma süresi (detection yoksa)
 
 streams:
   - camera_id: RTP-10160
-    source: ./streams/cam1.sdp
+    # source: ./streams/cam1.sdp
     # source: "./fire-test.mp4"
+    source: "rtsp://admin:admin@192.168.5.190:554/main"
     backend: ffmpeg          # RTP/SDP dinleme için FFmpeg
     width: 1280   
     height: 720
@@ -65,7 +66,7 @@ streams:
     reconnect_seconds: inherit
     queue_size: inherit
     rtp_port: 10160            # Bu kameranın RTP portu (OP500 endpoint için kullanılır)
-    rtp_loopback_enabled: true  # true = RTP'den gelen frame'leri geri RTP'ye gönder
+    rtp_loopback_enabled: false  # true = RTP'den gelen frame'leri geri RTP'ye gönder
   # - camera_id: webcam
   #   source: webcam:0
   #   backend: opencv

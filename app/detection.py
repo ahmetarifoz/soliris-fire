@@ -15,6 +15,7 @@ from .fire_size_calculator import pixel_metrics
 from .smoothing import TemporalSmoother
 from .night_mode_detector import NightModeDetector
 from .static_filter import StaticObjectFilter
+from .database import db
 
 Number = Union[int, float]
 
@@ -398,8 +399,14 @@ class SmokeDetector:
                 if self.temporal[label].update(label, True):
                     seen_true[label] = True
                     
-                    logger.info("🔥 Detection CONFIRMED: {} (conf={:.3f}, model={})", 
+                    logger.info("Detection CONFIRMED: {} (conf={:.3f}, model={})", 
                                label, conf, "night" if m is self.night_model else "day")
+                    
+                    # Log detection to database
+                    try:
+                        db.log_detection(self.camera_id, label, conf, xyxy)
+                    except Exception as e:
+                        logger.warning(f"Failed to log detection to database: {e}")
                     
                     # RTP loopback başlat (return: True=yeni başlatıldı, False=zaten aktif)
                     logger.info("  ├─ Step 1: Starting RTP loopback...")
