@@ -147,7 +147,7 @@ def main():
             
             # Draw detection boxes for RTP output and HUD
             # Always call draw_boxes to show persistent fire detections
-            vis = hud_mod.draw_boxes(frame, dets)
+            vis = hud_mod.draw_boxes(frame, dets, detector=det)
             
             # Send frame with detections to RTP if streaming is active
             if stream.rtp_loopback_enabled and stream.rtp_port:

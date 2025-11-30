@@ -19,12 +19,12 @@ ingest:
     reconnect_seconds: 2.0   # kopunca yeniden bağlanma aralığı
 
 detect:
-  classes: ["fire", "smoke"]
-  conf: { fire: 0.45, smoke: 0.85 }  # Fire için düşürüldü (uzaktaki küçük ateşler için)
-  min_area: { fire: 150, smoke: 1000 }  # Küçük ateşler için düşürüldü (uzaklık)
-  cooldown_seconds: { fire: 60, smoke: 1200 }
+  classes: ["fire"]
+  conf: { fire: 0.45 }  # Fire için düşürüldü (uzaktaki küçük ateşler için)
+  min_area: { fire: 150 }  # Küçük ateşler için düşürüldü (uzaklık)
+  cooldown_seconds: { fire: 60 }
   temporal_window: 8  # Orta uzunlukta pencere
-  temporal_min_hits: { fire: 3, smoke: 3 }  # Uzaktaki ateşler için gevşetildi (3/5 frame)
+  temporal_min_hits: { fire: 3 }  # Uzaktaki ateşler için gevşetildi (3/5 frame)
   frame_skip: 1  # Her frame kontrol et (uzaktaki ateşler için)
   size_pct_small: 0.002
   size_pct_medium: 0.010

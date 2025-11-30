@@ -147,13 +147,13 @@ def draw_fps(frame, fps: float):
             pass  # Silently fail if database is not available
 
 
-def draw_enterprise_dashboard(frame):
+def draw_enterprise_dashboard(frame, detector=None):
     """Draw clean enterprise-level dashboard with system metrics."""
     height, width = frame.shape[:2]
     thickness, font_scale = _thickness_for(frame.shape)
     
     # Top bar - compact status bar
-    bar_height = 35
+    bar_height = 50  # Increased for second row
     bar_margin = 10
     
     # Semi-transparent top bar
@@ -202,6 +202,42 @@ def draw_enterprise_dashboard(frame):
     status_color = (0, 255, 0) if _system_metrics['model_status'] == "Active" else (0, 100, 255)
     cv2.putText(frame, f"MODEL: {_system_metrics['model_status'].upper()}", (x_pos, y_text),
                 cv2.FONT_HERSHEY_SIMPLEX, font_scale * 0.5, status_color, thickness, cv2.LINE_AA)
+    
+    # Second row - Cooldown and RTP status
+    if detector:
+        x_pos = bar_margin + 15
+        y_text2 = bar_margin + 40
+        
+        # Cooldown status for fire and smoke
+        current_time = time.time()
+        cooldown_texts = []
+        
+        for label in ["fire", "smoke"]:
+            if label in detector.last_alert:
+                elapsed = current_time - detector.last_alert[label]
+                cooldown_total = detector.cooldown_map.get(label, 0)
+                remaining = max(0, cooldown_total - elapsed)
+                
+                if remaining > 0:
+                    cooldown_texts.append(f"{label.upper()}: {int(remaining)}s")
+                    color = (0, 150, 255)  # Orange for active cooldown
+                else:
+                    cooldown_texts.append(f"{label.upper()}: READY")
+                    color = (0, 255, 0)  # Green for ready
+                
+                cv2.putText(frame, cooldown_texts[-1], (x_pos, y_text2),
+                           cv2.FONT_HERSHEY_SIMPLEX, font_scale * 0.45, color, thickness, cv2.LINE_AA)
+                x_pos += 140
+        
+        # RTP Status
+        if hasattr(detector, 'rtp_loopback_active'):
+            x_pos += 10
+            cv2.line(frame, (x_pos - 10, bar_margin + 28), (x_pos - 10, bar_margin + bar_height - 8), (60, 60, 60), 1)
+            
+            rtp_status = "RTP: ACTIVE" if detector.rtp_loopback_active else "RTP: IDLE"
+            rtp_color = (0, 255, 0) if detector.rtp_loopback_active else (100, 100, 100)
+            cv2.putText(frame, rtp_status, (x_pos, y_text2),
+                       cv2.FONT_HERSHEY_SIMPLEX, font_scale * 0.45, rtp_color, thickness, cv2.LINE_AA)
     
     # Last detection time - right side
     if _system_metrics["last_detection_time"]:
@@ -260,6 +296,7 @@ def draw_boxes(
     class_colors: Dict[str, Tuple[int, int, int]] = None,
     show_conf_bar: bool = True,
     show_center: bool = False,
+    detector=None,
 ):
     """Annotate detections on top of the BGR frame with tracking."""
 
@@ -505,7 +542,7 @@ def draw_boxes(
         _alert_state["active"] = False
     
     # Draw enterprise dashboard
-    draw_enterprise_dashboard(frame)
+    draw_enterprise_dashboard(frame, detector)
 
     return frame
 
