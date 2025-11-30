@@ -123,8 +123,9 @@ class SmokeDetector:
         # OP500 integration
         self.op500_enabled: bool = False
         self.op500_base_url: Optional[str] = None
-        self.op500_rtp_port: Optional[int] = None
+        self.op500_rtp_port: int = 10160  # Default RTP port
         self.op500_rtp_auto_close_seconds: int = 120
+        self.op500_alert_type: str = "PPE"  # Default alert type
         # RTP loopback state tracking
         self.rtp_loopback_active: bool = False
         self.last_detection_time: float = 0.0  # Son detection zamanı
@@ -494,11 +495,11 @@ class SmokeDetector:
                 
                 event_type = payload.get("label", "")
                 if event_type:
-                    logger.info("RTP just started, sending OP500 trigger")
+                    logger.info(f"RTP just started, sending OP500 trigger (type={self.op500_alert_type})")
                     await send_op500_trigger(
                         base_url=self.op500_base_url,
                         port=int(self.op500_rtp_port),
-                        event_type="TEST",
+                        event_type=self.op500_alert_type,
                         delay_sec=5
                     )
         except Exception as e:

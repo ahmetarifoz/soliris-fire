@@ -67,6 +67,16 @@ class AlertSettings(BaseModel):
         example={"fire": 120, "smoke": 1800},
         description="Minimum seconds between alerts per class"
     )
+    op500_alert_type: Optional[str] = Field(
+        None,
+        example="PPE",
+        description="OP500 alert type (e.g., PPE, FIRE, SMOKE)"
+    )
+    rtp_port: Optional[int] = Field(
+        None,
+        example=10160,
+        description="RTP port for OP500 integration"
+    )
 
 
 class ConfigUpdate(BaseModel):
@@ -96,7 +106,9 @@ class ConfigUpdate(BaseModel):
                     "cooldown_seconds": {
                         "fire": 120,
                         "smoke": 1800
-                    }
+                    },
+                    "op500_alert_type": "PPE",
+                    "rtp_port": 10160
                 }
             }
         }
@@ -205,6 +217,14 @@ async def get_config():
         "camera_id": detector.camera_id,
     }
     
+    # OP500 configuration
+    op500 = {
+        "enabled": detector.op500_enabled if hasattr(detector, 'op500_enabled') else False,
+        "alert_type": detector.op500_alert_type if hasattr(detector, 'op500_alert_type') else 1,
+        "rtp_port": detector.op500_rtp_port if hasattr(detector, 'op500_rtp_port') else None,
+        "rtp_active": detector.rtp_loopback_active if hasattr(detector, 'rtp_loopback_active') else False,
+    }
+    
     # Model info
     model = {
         "device": "cuda" if detector.use_cuda else "cpu",
@@ -215,7 +235,8 @@ async def get_config():
     return {
         "detection": detection,
         "alert": alert,
-        "model": model
+        "model": model,
+        "op500": op500
     }
 
 
@@ -267,6 +288,18 @@ async def update_config(config: ConfigUpdate):
                     detector.cooldown_map[label] = int(value)
                     db.set_config("detect", "cooldown_seconds", detector.cooldown_map, changed_by="api")
                     updated.append(f"cooldown_seconds.{label}")
+        
+        if config.alert.op500_alert_type is not None:
+            if hasattr(detector, 'op500_alert_type'):
+                detector.op500_alert_type = str(config.alert.op500_alert_type)
+                updated.append("op500_alert_type")
+                logger.info(f"OP500 alert type updated to: {detector.op500_alert_type}")
+        
+        if config.alert.rtp_port is not None:
+            if hasattr(detector, 'op500_rtp_port'):
+                detector.op500_rtp_port = int(config.alert.rtp_port)
+                updated.append("rtp_port")
+                logger.info(f"RTP port updated to: {detector.op500_rtp_port}")
     
     logger.info(f"Config updated via API: {updated}")
     
