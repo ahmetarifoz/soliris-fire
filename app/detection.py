@@ -130,7 +130,7 @@ class SmokeDetector:
         self.rtp_loopback_active: bool = False
         self.last_detection_time: float = 0.0  # Son detection zamanı
         # Detection control flag
-        self.detection_enabled: bool = True  # Default: disabled until API enables it
+        self.detection_enabled: bool = False  # Default: disabled until API enables it
         # StreamReader reference (will be set externally)
         self.stream_reader = None
 

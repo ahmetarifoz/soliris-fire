@@ -157,6 +157,9 @@ class StreamReader:
         # OP500 integration
         self.op500_base_url = None  # Will be set from config
         self.op500_enabled = False
+        
+        # Detector reference for detection state checking
+        self._detector = None  # Will be set externally
 
     # ---------- yardımcılar ----------
     def _parse_rtp_info_from_source(self):
@@ -474,14 +477,50 @@ class StreamReader:
         if self.backend == "ffmpeg":
             return self._start_ffmpeg()
         return self._open_opencv()
+    
+    def _stop_ffmpeg(self):
+        """Stop FFmpeg process without closing the StreamReader."""
+        self._stop.set()
+        if self.proc:
+            try:
+                self.proc.kill()
+                self.proc.wait(timeout=1)
+            except Exception:
+                pass
+            self.proc = None
+        # Clear the queue
+        while not self._q.empty():
+            try:
+                self._q.get_nowait()
+            except queue.Empty:
+                break
+        logger.info("FFmpeg process stopped (detection disabled)")
 
     def frames(self):
+        # Detection disabled iken stream başlatma
+        if self._detector and not self._detector.detection_enabled:
+            logger.info("Detection disabled, waiting for enable signal before starting stream...")
+            while self._detector and not self._detector.detection_enabled:
+                time.sleep(0.5)
+            logger.info("Detection enabled, starting stream...")
+        
         if not self._open():
             yield None
             return
 
         if self.backend == "ffmpeg":
             while True:
+                # Detection disabled olursa stream'i durdur
+                if self._detector and not self._detector.detection_enabled:
+                    logger.info("Detection disabled, pausing stream...")
+                    self._stop_ffmpeg()
+                    while self._detector and not self._detector.detection_enabled:
+                        time.sleep(0.5)
+                    logger.info("Detection re-enabled, resuming stream...")
+                    if not self._open():
+                        yield None
+                        return
+                
                 try:
                     frame = self._q.get(timeout=2)
                     yield frame

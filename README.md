@@ -70,10 +70,19 @@ Enterprise-grade real-time fire and smoke detection system with advanced HUD, RE
    ```
 
    The system will start:
-   - Detection pipeline
-   - Enterprise HUD (if enabled)
    - REST API server on `http://0.0.0.0:8000`
    - SQLite database (`config.db`)
+   - **Note:** Detection is disabled by default. Stream processing will not start until detection is enabled via API.
+
+6. **Enable detection**:
+   ```bash
+   curl -X POST http://localhost:8000/enable
+   ```
+   
+   Once enabled:
+   - StreamReader starts reading from RTP/stream
+   - Detection pipeline begins processing
+   - Enterprise HUD displays (if enabled)
 
 ### Quick Test
 

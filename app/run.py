@@ -70,6 +70,9 @@ def main():
     
     # Set StreamReader reference in detector (for RTP loopback control)
     det.stream_reader = sr
+    
+    # Set detector reference in StreamReader (for detection state checking)
+    sr._detector = det
 
     # Start API server in background thread
     api_thread = threading.Thread(

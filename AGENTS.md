@@ -208,12 +208,17 @@ Result: CONFIRMED ✓
 
 **Purpose:** REST API for detection control and configuration management.
 
+**Initial State:**
+- Detection is **disabled** by default on startup
+- StreamReader waits for detection to be enabled before reading from RTP/stream
+- Use `POST /enable` to start detection and stream processing
+
 **Endpoints:**
 
 #### Detection Control
 - `GET /status` - Get detection status
-- `POST /enable` - Enable detection
-- `POST /disable` - Disable detection
+- `POST /enable` - Enable detection (starts stream processing)
+- `POST /disable` - Disable detection (pauses stream processing)
 - `POST /reset-cooldown` - Reset cooldown timers
 
 #### Configuration Management
