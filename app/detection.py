@@ -226,40 +226,46 @@ class SmokeDetector:
             return False
     
     def _stop_rtp_loopback(self):
-        """RTP loopback durdur (OP500 sender API DELETE)."""
+        """RTP loopback durdur (OP500 sender DELETE + FFmpeg stop).
+        
+        Kural 5 - Auto-Stop Sequence:
+        1. FFmpeg durdurulur
+        2. OP500 sender unregister edilir (DELETE /detectors/sender/<port>)
+        3. _registered = False yapılır (kritik!)
+        4. _active = False, _process = None
+        """
         logger.info("[LOOPBACK STOP] Attempting to stop RTP loopback...")
         logger.info("[LOOPBACK STOP] Current state: rtp_loopback_active={}", self.rtp_loopback_active)
-        
-        if not self.op500_enabled or not self.op500_base_url or not self.op500_rtp_port:
-            logger.debug("[LOOPBACK STOP] OP500 not configured, skipping")
-            return
         
         if not self.rtp_loopback_active:
             logger.debug("[LOOPBACK STOP] RTP loopback already inactive, skipping")
             return  # Zaten kapalı
         
-        try:
-            import requests
-            url = f"{self.op500_base_url}detectors/sender/{self.op500_rtp_port}"
-            logger.info("[LOOPBACK STOP] 🛑 Stopping RTP loopback: DELETE {}", url)
-            logger.info("[LOOPBACK STOP] Sending DELETE request...")
-            response = requests.delete(url, timeout=4)
-            logger.info("[LOOPBACK STOP] DELETE request completed")
-            logger.info("[LOOPBACK STOP] Response status: {}", response.status_code)
-            logger.info("[LOOPBACK STOP] Response body: {}", response.text[:200])
-            
-            if response.status_code in (200, 204):
-                self.rtp_loopback_active = False
-                if self.stream_reader:
-                    self.stream_reader._stop_rtp_sender()
-                logger.info("[LOOPBACK STOP] ✅ RTP loopback stopped successfully (port={})", self.op500_rtp_port)
-            else:
-                self.rtp_loopback_active = False
-                logger.warning("[LOOPBACK STOP] ❌ RTP loopback stop failed: status={}", response.status_code)
-        except Exception as e:
-            logger.error("[LOOPBACK STOP] ❌ RTP loopback stop error: {}", e)
-            import traceback
-            logger.error("[LOOPBACK STOP] Traceback: {}", traceback.format_exc())
+        # Step 1: FFmpeg process'i durdur
+        if self.stream_reader:
+            logger.info("[LOOPBACK STOP] Step 1: Stopping FFmpeg process...")
+            self.stream_reader._stop_rtp_sender()
+            logger.info("[LOOPBACK STOP] Step 1 complete: FFmpeg stopped, _rtp_registered reset")
+        
+        # Step 2: OP500 sender unregister (DELETE)
+        if self.op500_enabled and self.op500_base_url and self.op500_rtp_port:
+            try:
+                import requests
+                url = f"{self.op500_base_url}detectors/sender/{self.op500_rtp_port}"
+                logger.info("[LOOPBACK STOP] Step 2: Unregistering sender: DELETE {}", url)
+                response = requests.delete(url, timeout=4)
+                logger.info("[LOOPBACK STOP] DELETE response: status={}", response.status_code)
+                
+                if response.status_code in (200, 204):
+                    logger.info("[LOOPBACK STOP] ✅ OP500 sender unregistered (port={})", self.op500_rtp_port)
+                else:
+                    logger.warning("[LOOPBACK STOP] ⚠️ OP500 unregister returned status={}", response.status_code)
+            except Exception as e:
+                logger.error("[LOOPBACK STOP] ❌ OP500 unregister error: {}", e)
+        
+        # Step 3: Local state reset
+        self.rtp_loopback_active = False
+        logger.info("[LOOPBACK STOP] ✅ RTP loopback fully stopped")
     
     def _check_rtp_auto_close(self):
         """RTP loopback otomatik kapanma kontrolü."""
@@ -484,18 +490,20 @@ class SmokeDetector:
     async def maybe_alert(self, payload: dict):
         # Always keep legacy webhook
         await send_webhook(self.webhook_url, payload, self.webhook_secret)
-        # Optional OP500 trigger (only when RTP was just started)
+        
+        # OP500 trigger - ONLY when RTP was just started (Kural 7)
+        # RTP zaten aktifse trigger gönderilmez
         try:
             if self.op500_enabled and self.op500_base_url and self.op500_rtp_port:
                 # Only trigger if RTP was just started (not already active)
-                # should_trigger = payload.pop('_trigger_op500', False)
-                # if not should_trigger:
-                #     logger.debug("RTP already active, skipping OP500 trigger")
-                #     return
+                should_trigger = payload.pop('_trigger_op500', False)
+                if not should_trigger:
+                    logger.debug("RTP already active, skipping OP500 trigger")
+                    return
                 
                 event_type = payload.get("label", "")
                 if event_type:
-                    logger.info(f"RTP just started, sending OP500 trigger (type={self.op500_alert_type})")
+                    logger.info("RTP just started, sending OP500 trigger (type={})", self.op500_alert_type)
                     await send_op500_trigger(
                         base_url=self.op500_base_url,
                         port=int(self.op500_rtp_port),

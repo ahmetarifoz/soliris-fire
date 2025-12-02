@@ -355,6 +355,134 @@ op500:
 
 ---
 
+## Detection-RTP-OP500 State Machine
+
+### System Lifecycle
+
+**INITIAL State (Startup):**
+```
+detection_enabled = False
+rtp_loopback_active = False
+_rtp_active = False
+_rtp_registered = False
+_rtp_proc = None
+```
+- HUD aktif, detection disabled
+- OP500 tarafında hiçbir sender yok
+
+**Detection ENABLE edilince:**
+- Detection pipeline aktif
+- RTP henüz başlamaz (detection gerçekleşene kadar)
+
+### Detection Flow
+
+```
+Detection gerçekleştiğinde:
+  │
+  ├─► Cooldown kontrolü
+  │     └─► Cooldown aktifse → İşlem yapılmaz, RTP tetiklenmez
+  │
+  └─► Detection valid ise:
+        │
+        ├─► RTP aktif mi?
+        │     │
+        │     ├─► HAYIR (ilk detection):
+        │     │     1. sender/add → POST /detectors/sender/add
+        │     │     2. _rtp_registered = True
+        │     │     3. FFmpeg process başlat
+        │     │     4. _rtp_active = True
+        │     │     5. OP500 trigger gönder → POST /trigger/<port>
+        │     │
+        │     └─► EVET (RTP zaten aktif):
+        │           1. Stream süresi extend edilir
+        │           2. Trigger gönderilmez!
+        │
+        └─► Webhook gönder
+```
+
+### Auto-Stop Sequence (120s inactivity)
+
+```
+now - last_detection_time > rtp_auto_close_seconds
+  │
+  └─► Auto-stop tetiklenir:
+        1. FFmpeg process durdurulur
+        2. OP500 sender unregister → DELETE /detectors/sender/<port>
+        3. _rtp_registered = False (kritik!)
+        4. _rtp_active = False
+        5. _rtp_proc = None
+```
+
+### New Detection (After Auto-Stop)
+
+```
+State:
+  _rtp_active = False
+  _rtp_registered = False
+
+Yeni detection geldiğinde:
+  1. sender/add yapılır (tekrar register)
+  2. RTP başlar
+  3. OP500 trigger gönderilir
+  4. Cycle yeniden başlar
+```
+
+### Critical Rules
+
+| Kural | Açıklama |
+|-------|----------|
+| **Kural 1** | Cooldown süresinde RTP başlatılamaz |
+| **Kural 2** | RTP aktifken tekrar sender/add yapılamaz |
+| **Kural 3** | RTP aktif değilken OP500 trigger gönderilemez |
+| **Kural 4** | Auto-stop sonrası `_rtp_registered = False` yapılmalı |
+| **Kural 5** | sender/delete yapmadan `_rtp_registered = False` denemez |
+| **Kural 6** | Detection yokken RTP başlatılamaz |
+| **Kural 7** | Detection enable edilmeden pipeline başlatılamaz |
+
+### State Diagram
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        INITIAL                               │
+│  active=False, registered=False, detection_enabled=False    │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ POST /enable
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    DETECTION ENABLED                         │
+│  active=False, registered=False, detection_enabled=True     │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ Valid detection (not in cooldown)
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│                     RTP STARTING                             │
+│  1. sender/add                                               │
+│  2. FFmpeg start                                             │
+│  3. OP500 trigger                                            │
+└──────────────────────────┬──────────────────────────────────┘
+                           │
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│                      RTP ACTIVE                              │
+│  active=True, registered=True                                │
+│  - New detections extend stream                              │
+│  - No new triggers sent                                      │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ 120s no detection
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│                      AUTO-STOP                               │
+│  1. FFmpeg stop                                              │
+│  2. sender/delete                                            │
+│  3. registered=False, active=False                           │
+└──────────────────────────┬──────────────────────────────────┘
+                           │
+                           ▼
+                    Back to DETECTION ENABLED
+```
+
+---
+
 ## Detection Pipeline
 
 ### Frame Processing Flow
