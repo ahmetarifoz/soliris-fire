@@ -123,12 +123,28 @@ async def root():
         "version": "2.0",
         "endpoints": [
             "GET /status - Detection status",
+            "GET /system/status - System health check",
             "POST /enable - Enable detection",
             "POST /disable - Disable detection",
             "POST /reset-cooldown - Reset cooldown timers",
             "GET /config - View detection config",
             "PUT /config - Update detection config"
         ]
+    }
+
+
+@app.get("/system/status")
+async def system_status():
+    """System health check endpoint (for external monitoring)."""
+    import time
+    return {
+        "status": "ok",
+        "service": "fire-detection",
+        "version": "3.0",
+        "timestamp": time.time(),
+        "detection_enabled": detector.detection_enabled if detector else False,
+        "detector_ready": detector is not None,
+        "stream_reader_ready": stream_reader is not None
     }
 
 
