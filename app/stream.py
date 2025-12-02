@@ -497,30 +497,12 @@ class StreamReader:
         logger.info("FFmpeg process stopped (detection disabled)")
 
     def frames(self):
-        # Detection disabled iken stream başlatma
-        if self._detector and not self._detector.detection_enabled:
-            logger.info("Detection disabled, waiting for enable signal before starting stream...")
-            while self._detector and not self._detector.detection_enabled:
-                time.sleep(0.5)
-            logger.info("Detection enabled, starting stream...")
-        
         if not self._open():
             yield None
             return
 
         if self.backend == "ffmpeg":
             while True:
-                # Detection disabled olursa stream'i durdur
-                if self._detector and not self._detector.detection_enabled:
-                    logger.info("Detection disabled, pausing stream...")
-                    self._stop_ffmpeg()
-                    while self._detector and not self._detector.detection_enabled:
-                        time.sleep(0.5)
-                    logger.info("Detection re-enabled, resuming stream...")
-                    if not self._open():
-                        yield None
-                        return
-                
                 try:
                     frame = self._q.get(timeout=2)
                     yield frame

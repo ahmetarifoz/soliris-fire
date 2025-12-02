@@ -2,6 +2,7 @@ import asyncio
 import cv2
 import time
 import threading
+import numpy as np
 
 from .config import cfg, resolve_stream_ingest
 from .stream import StreamReader
@@ -13,6 +14,45 @@ from .api import start_api_server
 import os
 
 os.environ["PATH"] = r"C:\ffmpeg\bin;" + os.environ.get("PATH", "")
+
+
+def draw_disabled_screen(width: int, height: int) -> np.ndarray:
+    """Draw a black screen with 'DETECTION DISABLED' message."""
+    frame = np.zeros((height, width, 3), dtype=np.uint8)
+    
+    # Main message
+    text = "DETECTION DISABLED"
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    font_scale = 1.5
+    thickness = 3
+    
+    # Get text size for centering
+    (text_w, text_h), baseline = cv2.getTextSize(text, font, font_scale, thickness)
+    x = (width - text_w) // 2
+    y = (height + text_h) // 2
+    
+    # Draw text with shadow
+    cv2.putText(frame, text, (x + 2, y + 2), font, font_scale, (30, 30, 30), thickness)
+    cv2.putText(frame, text, (x, y), font, font_scale, (100, 100, 100), thickness)
+    
+    # Sub message
+    sub_text = "Waiting for API enable signal..."
+    sub_font_scale = 0.7
+    sub_thickness = 2
+    (sub_w, sub_h), _ = cv2.getTextSize(sub_text, font, sub_font_scale, sub_thickness)
+    sub_x = (width - sub_w) // 2
+    sub_y = y + text_h + 30
+    cv2.putText(frame, sub_text, (sub_x, sub_y), font, sub_font_scale, (80, 80, 80), sub_thickness)
+    
+    # API hint
+    hint_text = "POST /enable to start detection"
+    hint_font_scale = 0.5
+    (hint_w, hint_h), _ = cv2.getTextSize(hint_text, font, hint_font_scale, 1)
+    hint_x = (width - hint_w) // 2
+    hint_y = sub_y + sub_h + 20
+    cv2.putText(frame, hint_text, (hint_x, hint_y), font, hint_font_scale, (60, 60, 60), 1)
+    
+    return frame
 
 
 def main():
@@ -107,12 +147,44 @@ def main():
     # Get enhancement mode from config
     enhance_mode = getattr(cfg.app, 'enhance_quality', 'off').lower()
     
+    # Stream generator (will be started when detection is enabled)
+    stream_gen = None
+    
     try:
-        for frame in sr.frames():
-            if frame is None:
+        while True:
+            frame_start = time.time()
+            
+            # Check if detection is enabled
+            if not det.detection_enabled:
+                # Show disabled screen
+                disabled_frame = draw_disabled_screen(ingest["width"], ingest["height"])
+                
+                # Stop stream if running
+                if stream_gen is not None:
+                    sr._stop_ffmpeg()
+                    stream_gen = None
+                
+                if cfg.app.enable_hud:
+                    cv2.imshow(stream.camera_id, disabled_frame)
+                    if cv2.waitKey(100) & 0xFF == 27:
+                        break
+                else:
+                    time.sleep(0.1)
                 continue
             
-            frame_start = time.time()
+            # Detection enabled - start stream if not running
+            if stream_gen is None:
+                stream_gen = sr.frames()
+            
+            # Get next frame
+            try:
+                frame = next(stream_gen)
+            except StopIteration:
+                stream_gen = None
+                continue
+            
+            if frame is None:
+                continue
             
             # Apply quality enhancement before detection
             if enhance_mode == 'fast':
@@ -130,10 +202,6 @@ def main():
             dets = [payload] if payload else []
 
             if payload:
-              
-
-               
-                
                 # Trigger RTP streaming on detection
                 if stream.rtp_loopback_enabled and stream.rtp_port:
                     sr.trigger_rtp_stream()
