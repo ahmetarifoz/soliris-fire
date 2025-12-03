@@ -81,7 +81,7 @@ def main():
         kwargs={
             "stream_reader_instance": sr,
             "config_file": "config.yaml",
-            "host": "0.0.0.0",  # Bind to all interfaces
+            "host": "10.40.240.79",  # Bind to all interfaces
             "port": 8000
         },
         daemon=True
