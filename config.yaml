@@ -56,9 +56,9 @@ op500:
 
 streams:
   - camera_id: RTP-10160
-    # source: ./streams/cam1.sdp
+    source: ./streams/cam1.sdp
     # source: "./fire-test.mp4"
-    source: "rtsp://admin:admin@192.168.5.190:554/main"
+    # source: "rtsp://admin:admin@192.168.5.190:554/main"
     backend: ffmpeg          # RTP/SDP dinleme için FFmpeg
     width: 1280   
     height: 720
